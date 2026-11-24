@@ -29,6 +29,7 @@ public class ManualActionService {
     private final ManualActionRepository actionRepository;
     private final AppUserRepository userRepository;
     private final ReelResourceRepository resourceRepository;
+    private final CreatorLinkHarvesterService creatorLinkHarvesterService;
 
     @Transactional(readOnly = true)
     public Page<ManualActionDto> list(Pageable pageable, String status) {
@@ -84,9 +85,66 @@ public class ManualActionService {
         action.setResult(result);
         action.setFailureReason(null);
         action.setFailedAt(null);
-        action.getResource().setStatus("ACTION_COMPLETED");
-        resourceRepository.save(action.getResource());
+
+        ReelResource resource = action.getResource();
+        if (result != null && (result.contains("http://") || result.contains("https://") || result.contains("www."))) {
+            resource.setResourceUrl(cleanUrl(result));
+            resource.setStatus("AVAILABLE");
+            resource.setLastVerifiedAt(now);
+            resourceRepository.save(resource);
+            creatorLinkHarvesterService.fanOutLinkToRequesters(resource.getReel(), resource.getResourceUrl(), null);
+        } else {
+            resource.setStatus("ACTION_COMPLETED");
+            resourceRepository.save(resource);
+        }
+
         return toDto(actionRepository.save(action));
+    }
+
+    @Transactional
+    public ManualActionDto saveLink(UUID id, String username, String linkUrl) {
+        AppUser user = findUser(username);
+        Instant now = Instant.now();
+        ManualAction action = findForUpdate(id);
+
+        // Auto-claim if still pending
+        if (action.getStatus() == ManualActionStatus.PENDING) {
+            action.setStatus(ManualActionStatus.CLAIMED);
+            action.setClaimedBy(user);
+            action.setClaimedAt(now);
+        }
+
+        action.setStatus(ManualActionStatus.COMPLETED);
+        action.setCompletedAt(now);
+        action.setLeaseExpiresAt(null);
+        action.setResult(linkUrl);
+        action.setFailureReason(null);
+        action.setFailedAt(null);
+
+        ReelResource resource = action.getResource();
+        String clean = cleanUrl(linkUrl);
+        resource.setResourceUrl(clean);
+        resource.setStatus("AVAILABLE");
+        resource.setLastVerifiedAt(now);
+        resourceRepository.save(resource);
+
+        creatorLinkHarvesterService.fanOutLinkToRequesters(resource.getReel(), clean, null);
+
+        return toDto(actionRepository.save(action));
+    }
+
+    private String cleanUrl(String raw) {
+        if (raw == null) return null;
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("(?i)\\b(?:https?://|www\\.)[^\\s<>\\[\\]{}\"']+").matcher(raw);
+        if (m.find()) {
+            String u = m.group(0);
+            if (u.regionMatches(true, 0, "www.", 0, 4)) u = "https://" + u;
+            while (u.length() > 0 && ".,;:!?)]}".indexOf(u.charAt(u.length() - 1)) >= 0) {
+                u = u.substring(0, u.length() - 1);
+            }
+            return u;
+        }
+        return raw.trim();
     }
 
     @Transactional
@@ -147,10 +205,15 @@ public class ManualActionService {
 
     private ManualActionDto toDto(ManualAction action) {
         AppUser claimant = action.getClaimedBy();
+        com.example.instagramreelai.entity.Reel reel = action.getResource() != null ? action.getResource().getReel() : null;
+        String reelUrl = reel != null ? reel.getSourceUrl() : null;
+        String reelTitle = (reel != null && reel.getSummary() != null) ? reel.getSummary().getTitle() : null;
+        String creatorUsername = reel != null ? reel.getCreatorUsername() : null;
+
         return new ManualActionDto(
                 action.getId(),
-                action.getResource().getId(),
-                action.getResource().getReel().getId(),
+                action.getResource() != null ? action.getResource().getId() : null,
+                reel != null ? reel.getId() : null,
                 action.getActionType(),
                 action.getActionPayload(),
                 action.getStatus(),
@@ -163,6 +226,9 @@ public class ManualActionService {
                 action.getResult(),
                 action.getFailureReason(),
                 action.getCreatedAt(),
-                action.getUpdatedAt());
+                action.getUpdatedAt(),
+                reelUrl,
+                reelTitle,
+                creatorUsername);
     }
 }

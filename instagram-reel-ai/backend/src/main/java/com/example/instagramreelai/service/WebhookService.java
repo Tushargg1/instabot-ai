@@ -34,6 +34,7 @@ public class WebhookService {
     private final AppProperties appProperties;
     private final InstagramClient instagramClient;
     private final com.example.instagramreelai.job.JobWorker jobWorker;
+    private final CreatorLinkHarvesterService creatorLinkHarvesterService;
 
     /**
      * Performs only durable, idempotent intake. Expensive media and AI work stays queued.
@@ -144,7 +145,11 @@ public class WebhookService {
                         }
                     }
                 } else {
-                    dmAutoReplyService.handleIncomingDm(senderId, dmText, finalAccount.getInstagramAccountId());
+                    boolean harvested = creatorLinkHarvesterService.tryHarvestLinkFromDm(
+                            senderId, dmText, finalAccount.getInstagramAccountId());
+                    if (!harvested) {
+                        dmAutoReplyService.handleIncomingDm(senderId, dmText, finalAccount.getInstagramAccountId());
+                    }
                 }
             } catch (Exception ex) {
                 log.warn("DM auto-reply error for mid={}: {}", messageId, ex.getMessage());

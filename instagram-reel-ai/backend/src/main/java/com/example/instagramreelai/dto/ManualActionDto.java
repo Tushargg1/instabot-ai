@@ -21,6 +21,9 @@ public record ManualActionDto(
         String result,
         String failureReason,
         Instant createdAt,
-        Instant updatedAt
+        Instant updatedAt,
+        String reelUrl,
+        String reelTitle,
+        String creatorUsername
 ) {
 }

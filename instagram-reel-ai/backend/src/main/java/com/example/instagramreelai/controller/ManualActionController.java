@@ -57,6 +57,26 @@ public class ManualActionController {
         return ResponseEntity.ok(manualActionService.complete(id, authentication.getName(), result));
     }
 
+    @PostMapping("/{id}/save-link")
+    public ResponseEntity<ManualActionDto> saveLink(
+            @PathVariable UUID id,
+            @RequestBody java.util.Map<String, String> body,
+            Authentication authentication) {
+        String link = body != null ? body.get("link") : null;
+        if (link == null || link.isBlank()) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.BAD_REQUEST, "Link is required");
+        }
+        return ResponseEntity.ok(manualActionService.saveLink(id, authentication.getName(), link));
+    }
+
+    @PostMapping("/{id}/auto-execute")
+    public ResponseEntity<ManualActionDto> autoExecute(
+            @PathVariable UUID id,
+            Authentication authentication) {
+        return ResponseEntity.ok(manualActionService.claim(id, authentication.getName(), 600));
+    }
+
     @PostMapping("/{id}/fail")
     public ResponseEntity<ManualActionDto> fail(
             @PathVariable UUID id,

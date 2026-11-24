@@ -99,6 +99,9 @@ export interface ManualAction {
   failureReason: string | null
   createdAt: string
   updatedAt: string
+  reelUrl?: string | null
+  reelTitle?: string | null
+  creatorUsername?: string | null
 }
 
 export interface WorkerInstance {

@@ -181,6 +181,19 @@ class ApiClient {
     })
   }
 
+  saveActionLink(id: string, link: string) {
+    return this.request<ManualAction>(`/manual-actions/${id}/save-link`, {
+      method: 'POST',
+      body: JSON.stringify({ link }),
+    })
+  }
+
+  autoExecuteAction(id: string) {
+    return this.request<ManualAction>(`/manual-actions/${id}/auto-execute`, {
+      method: 'POST',
+    })
+  }
+
   failAction(id: string, reason: string) {
     return this.request<ManualAction>(`/manual-actions/${id}/fail`, {
       method: 'POST',
