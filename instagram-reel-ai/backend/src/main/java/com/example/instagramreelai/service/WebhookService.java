@@ -91,6 +91,14 @@ public class WebhookService {
                 reelMediaId = payload.has("reel_video_id")
                         ? payload.path("reel_video_id").asText(null)
                         : payload.path("id").asText(null);
+
+                // If Instagram omitted the direct URL in webhook payload, attempt to reconstruct shortcode URL
+                if ((reelMediaUrl == null || reelMediaUrl.isBlank()) && reelMediaId != null && !reelMediaId.isBlank()) {
+                    String shortcode = ReelCanonicalizationService.idToShortcode(reelMediaId);
+                    if (shortcode != null && !shortcode.isBlank()) {
+                        reelMediaUrl = "https://www.instagram.com/reel/" + shortcode + "/";
+                    }
+                }
             }
         }
 
@@ -123,13 +131,17 @@ public class WebhookService {
         Thread t = new Thread(() -> {
             try {
                 if (isReel) {
-                    // Send instant acknowledgment for shared Reels / Shorts / TikToks
                     String token = appProperties.getInstagram().getAccessToken();
                     if (token != null && !token.isBlank()) {
-                        String platformName = "YOUTUBE".equals(videoPlatform) ? "YouTube Short" :
-                                ("TIKTOK".equals(videoPlatform) ? "TikTok" : "Reel");
-                        instagramClient.sendReply(finalAccount.getInstagramAccountId(), senderId,
-                                "⏳ Got your " + platformName + "! Extracting the main points and key data for you, one sec...", token);
+                        if (finalMediaUrl == null || finalMediaUrl.isBlank()) {
+                            instagramClient.sendReply(finalAccount.getInstagramAccountId(), senderId,
+                                    "🔒 This Reel appears to be from a private account or restricted by the creator, so Instagram didn't attach its link.\n\n💡 Tip: Open the Reel 👉 Tap Share 👉 Tap \"Copy Link\" 👉 and paste the link here in our chat! If the Reel is public, I'll extract all key data for you immediately.", token);
+                        } else {
+                            String platformName = "YOUTUBE".equals(videoPlatform) ? "YouTube Short" :
+                                    ("TIKTOK".equals(videoPlatform) ? "TikTok" : "Reel");
+                            instagramClient.sendReply(finalAccount.getInstagramAccountId(), senderId,
+                                    "⏳ Got your " + platformName + "! Extracting the main points and key data for you, one sec...", token);
+                        }
                     }
                 } else {
                     dmAutoReplyService.handleIncomingDm(senderId, dmText, finalAccount.getInstagramAccountId());
@@ -167,7 +179,7 @@ public class WebhookService {
         }
 
         // Now process reel attachments for the AI pipeline
-        if (!isReel) return;
+        if (!isReel || finalMediaUrl == null || finalMediaUrl.isBlank()) return;
 
         ReelCanonicalizationService.CanonicalReel canonical = canonicalizationService
                 .canonicalize(finalMediaId, finalMediaUrl)

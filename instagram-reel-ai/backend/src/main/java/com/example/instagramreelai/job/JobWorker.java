@@ -126,7 +126,7 @@ public class JobWorker {
                         "MEDIA_NOT_ACCESSIBLE",
                         "Instagram did not provide downloadable media for this content.", true);
                 fanOut(reel,
-                        "⚠️ I received your Reel, but direct audio/video media was not accessible through the Instagram API for this share.\n\nTip: You can send a direct video or public link!", accountId, accessToken);
+                        "🔒 This Reel is from a private account or restricted by the creator, so audio could not be accessed directly.\n\n💡 Tip: Open the Reel 👉 Tap Share 👉 \"Copy Link\" 👉 and paste the link here in our chat! Or share a Reel from any public creator.", accountId, accessToken);
                 return;
             }
 
@@ -171,6 +171,27 @@ public class JobWorker {
             log.error("Job {} failed", job.getId(), e);
             jobService.markFailed(job.getId(), workerId, JobStatus.FAILED,
                     "PROCESSING_ERROR", e.getMessage(), true);
+            try {
+                Reel reel = reelRepository.findByIdWithRelations(job.getReel().getId()).orElse(null);
+                if (reel != null) {
+                    InstagramAccount account = reel.getInstagramAccount();
+                    String accountId = account != null ? account.getInstagramAccountId()
+                            : appProperties.getInstagram().getAccountId();
+                    String accessToken = account != null && account.getAccessTokenEncrypted() != null
+                            ? encryptionService.decrypt(account.getAccessTokenEncrypted())
+                            : appProperties.getInstagram().getAccessToken();
+                    String errorMsg = e.getMessage() != null ? e.getMessage().toLowerCase() : "";
+                    if (errorMsg.contains("not granting access") || errorMsg.contains("login") || errorMsg.contains("empty media") || errorMsg.contains("private")) {
+                        fanOut(reel,
+                                "🔒 This Reel is from a private account or requires an Instagram login, so direct audio extraction wasn't permitted by Instagram.\n\n💡 Tip: Try sharing a Reel from a public creator, or paste a public YouTube Short / TikTok link!", accountId, accessToken);
+                    } else {
+                        fanOut(reel,
+                                "⚠️ We couldn't extract the content from this Reel. It may be restricted by the creator or unavailable.\n\n💡 Tip: Open the Reel 👉 Tap Share 👉 \"Copy Link\" and paste it here, or send another public Reel!", accountId, accessToken);
+                    }
+                }
+            } catch (Exception fanOutEx) {
+                log.warn("Failed to fan out failure message: {}", fanOutEx.getMessage());
+            }
         } finally {
             mediaService.cleanup(mediaFile, audioFile);
         }

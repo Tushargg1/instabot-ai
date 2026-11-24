@@ -43,6 +43,25 @@ public class ReelCanonicalizationService {
         return Optional.empty();
     }
 
+    public static String idToShortcode(String mediaId) {
+        if (mediaId == null || mediaId.isBlank()) return null;
+        try {
+            String cleanId = mediaId.split("_")[0];
+            java.math.BigInteger n = new java.math.BigInteger(cleanId);
+            String alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+            StringBuilder sb = new StringBuilder();
+            java.math.BigInteger sixtyFour = java.math.BigInteger.valueOf(64);
+            while (n.compareTo(java.math.BigInteger.ZERO) > 0) {
+                java.math.BigInteger[] divRem = n.divideAndRemainder(sixtyFour);
+                sb.insert(0, alphabet.charAt(divRem[1].intValue()));
+                n = divRem[0];
+            }
+            return sb.toString();
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     private boolean hasText(String value) {
         return value != null && !value.isBlank();
     }
