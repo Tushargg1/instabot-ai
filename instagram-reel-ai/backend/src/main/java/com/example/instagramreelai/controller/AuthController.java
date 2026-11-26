@@ -8,6 +8,7 @@ import com.example.instagramreelai.repository.AppUserRepository;
 import com.example.instagramreelai.security.JwtTokenProvider;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -15,6 +16,7 @@ import org.springframework.web.bind.annotation.*;
 
 import java.util.Map;
 
+@Slf4j
 @RestController
 @RequestMapping("/api/auth")
 @RequiredArgsConstructor
@@ -25,40 +27,75 @@ public class AuthController {
     private final JwtTokenProvider jwtTokenProvider;
 
     @PostMapping("/login")
-    public ResponseEntity<AuthResponse> login(@Valid @RequestBody AuthRequest request) {
-        AppUser user = userRepository.findByUsername(request.getUsername())
-                .orElse(null);
+    public ResponseEntity<?> login(@Valid @RequestBody AuthRequest request) {
+        try {
+            log.info("Login attempt for user: {}", request.getUsername());
+            AppUser user = userRepository.findByUsername(request.getUsername())
+                    .orElse(null);
 
-        if (user == null || !passwordEncoder.matches(request.getPassword(), user.getPasswordHash())) {
-            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+            if (user == null || !passwordEncoder.matches(request.getPassword(), user.getPasswordHash())) {
+                log.warn("Login failed: invalid credentials for user '{}'", request.getUsername());
+                return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+            }
+
+            if (!Boolean.TRUE.equals(user.getActive())) {
+                return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+            }
+
+            String token = jwtTokenProvider.generateToken(user.getUsername(), user.getRole());
+            log.info("Login successful for user: {}", user.getUsername());
+            return ResponseEntity.ok(new AuthResponse(token, user.getUsername(), user.getRole()));
+        } catch (Exception e) {
+            log.error("Login error for user '{}': {} - {}", request.getUsername(), e.getClass().getName(), e.getMessage(), e);
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+                    .body(Map.of("error", "AUTH_ERROR", "message", e.getClass().getSimpleName() + ": " + e.getMessage()));
         }
-
-        if (!user.getActive()) {
-            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
-        }
-
-        String token = jwtTokenProvider.generateToken(user.getUsername(), user.getRole());
-        return ResponseEntity.ok(new AuthResponse(token, user.getUsername(), user.getRole()));
     }
 
     @PostMapping("/register")
     public ResponseEntity<?> register(@Valid @RequestBody RegisterRequest request) {
-        if (userRepository.existsByUsername(request.getUsername())) {
-            return ResponseEntity.badRequest().body(Map.of("error", "Username already taken"));
+        try {
+            if (userRepository.existsByUsername(request.getUsername())) {
+                return ResponseEntity.badRequest().body(Map.of("error", "Username already taken"));
+            }
+
+            AppUser user = AppUser.builder()
+                    .username(request.getUsername())
+                    .passwordHash(passwordEncoder.encode(request.getPassword()))
+                    .email(request.getEmail())
+                    .displayName(request.getDisplayName())
+                    .role("USER")
+                    .active(true)
+                    .build();
+            userRepository.save(user);
+
+            String token = jwtTokenProvider.generateToken(user.getUsername(), user.getRole());
+            return ResponseEntity.status(HttpStatus.CREATED)
+                    .body(new AuthResponse(token, user.getUsername(), user.getRole()));
+        } catch (Exception e) {
+            log.error("Register error for user '{}': {} - {}", request.getUsername(), e.getClass().getName(), e.getMessage(), e);
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+                    .body(Map.of("error", "REGISTER_ERROR", "message", e.getClass().getSimpleName() + ": " + e.getMessage()));
         }
+    }
 
-        AppUser user = AppUser.builder()
-                .username(request.getUsername())
-                .passwordHash(passwordEncoder.encode(request.getPassword()))
-                .email(request.getEmail())
-                .displayName(request.getDisplayName())
-                .role("USER")
-                .active(true)
-                .build();
-        userRepository.save(user);
-
-        String token = jwtTokenProvider.generateToken(user.getUsername(), user.getRole());
-        return ResponseEntity.status(HttpStatus.CREATED)
-                .body(new AuthResponse(token, user.getUsername(), user.getRole()));
+    @GetMapping("/diag")
+    public ResponseEntity<?> diagnostic() {
+        try {
+            long userCount = userRepository.count();
+            String tokenTest = jwtTokenProvider.generateToken("diag-test", "ADMIN");
+            boolean tokenValid = jwtTokenProvider.validateToken(tokenTest);
+            return ResponseEntity.ok(Map.of(
+                    "dbConnection", "OK",
+                    "userCount", userCount,
+                    "jwtGeneration", tokenTest.substring(0, 20) + "...",
+                    "jwtValidation", tokenValid
+            ));
+        } catch (Exception e) {
+            return ResponseEntity.status(500).body(Map.of(
+                    "error", e.getClass().getName(),
+                    "message", e.getMessage()
+            ));
+        }
     }
 }
