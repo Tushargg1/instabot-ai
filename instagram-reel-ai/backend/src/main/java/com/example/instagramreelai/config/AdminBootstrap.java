@@ -37,6 +37,15 @@ public class AdminBootstrap {
                         .build();
                 admin = userRepository.save(admin);
                 log.info("Bootstrap admin user '{}' created", username);
+            } else {
+                // Re-hash if stored hash uses $2b$ (Node bcrypt) instead of $2a$ (Java bcrypt)
+                String currentHash = admin.getPasswordHash();
+                if (currentHash != null && currentHash.startsWith("$2b$")) {
+                    String newHash = passwordEncoder.encode(appProperties.getAdmin().getPassword());
+                    admin.setPasswordHash(newHash);
+                    admin = userRepository.save(admin);
+                    log.info("Re-hashed admin password from $2b$ to $2a$ format");
+                }
             }
 
             // Bootstrap configured Instagram account from environment if provided

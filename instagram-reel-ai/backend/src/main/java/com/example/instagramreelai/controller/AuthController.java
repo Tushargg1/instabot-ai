@@ -85,16 +85,46 @@ public class AuthController {
             long userCount = userRepository.count();
             String tokenTest = jwtTokenProvider.generateToken("diag-test", "ADMIN");
             boolean tokenValid = jwtTokenProvider.validateToken(tokenTest);
+
+            // Test password matching
+            String pwTest = "N/A";
+            String storedHash = "N/A";
+            try {
+                var adminOpt = userRepository.findByUsername("admin");
+                if (adminOpt.isPresent()) {
+                    storedHash = adminOpt.get().getPasswordHash();
+                    // Try matching
+                    boolean matches = passwordEncoder.matches("admin123", storedHash);
+                    pwTest = "matches=" + matches + " hashPrefix=" + storedHash.substring(0, Math.min(10, storedHash.length()));
+                } else {
+                    pwTest = "admin user not found";
+                }
+            } catch (Exception pe) {
+                pwTest = "ERROR: " + pe.getClass().getSimpleName() + ": " + pe.getMessage();
+            }
+
+            // Test encoding a new password
+            String newHash = "N/A";
+            try {
+                newHash = passwordEncoder.encode("test123").substring(0, 20) + "...";
+            } catch (Exception ee) {
+                newHash = "ERROR: " + ee.getClass().getSimpleName() + ": " + ee.getMessage();
+            }
+
             return ResponseEntity.ok(Map.of(
                     "dbConnection", "OK",
                     "userCount", userCount,
                     "jwtGeneration", tokenTest.substring(0, 20) + "...",
-                    "jwtValidation", tokenValid
+                    "jwtValidation", tokenValid,
+                    "passwordTest", pwTest,
+                    "storedHash", storedHash.substring(0, Math.min(15, storedHash.length())) + "...",
+                    "newEncode", newHash
             ));
         } catch (Exception e) {
+            log.error("Diag error", e);
             return ResponseEntity.status(500).body(Map.of(
                     "error", e.getClass().getName(),
-                    "message", e.getMessage()
+                    "message", e.getMessage() != null ? e.getMessage() : "null"
             ));
         }
     }
