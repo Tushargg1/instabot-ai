@@ -286,93 +286,157 @@ def post_comment_on_reel(page, reel_url: str, keyword: str, creator_username: st
     return True
 
 
-def check_dm_and_extract_link(page, creator_username: str, max_wait_sec: int = 60) -> str:
+def is_task_comment_needed(task: dict) -> bool:
     """
-    Checks Instagram Direct Messages for the creator's ManyChat reply.
-    Clicks any interactive ManyChat buttons (e.g. 'Get Link', 'Send PDF'),
-    and extracts the final resource URL.
+    Returns True if the task needs a comment to be posted on the Reel.
+    Returns False if the comment has already been posted and we are only waiting for the creator's DM.
     """
-    log.info("Checking DMs for response from creator: @%s...", creator_username or "creator")
+    status = task.get("status")
+    result = (task.get("result") or "").lower()
+    if status == "PENDING":
+        return True
+    if status == "CLAIMED":
+        # If result confirms that comment has already been posted to Instagram, do not re-comment
+        if "posted on instagram" in result:
+            return False
+        # If freshly auto-dispatched by backend, recaptured, or unconfirmed, it needs commenting!
+        return True
+    return False
+
+
+def scan_inbox_and_harvest_links(page, waiting_tasks: list, backend: BackendClient):
+    """
+    Non-blocking Instagram Direct Inbox scanner:
+    Checks recent inbox threads for creators we commented on,
+    clicks any interactive ManyChat buttons, extracts links, and marks them complete.
+    """
+    if not waiting_tasks:
+        return
+
+    log.info("📬 Checking Instagram Direct Inbox for creator replies (%d waiting)...", len(waiting_tasks))
     page.goto("https://www.instagram.com/direct/inbox/", wait_until="domcontentloaded")
     time.sleep(3)
 
     # Dismiss notification prompt if shown
-    try:
-        not_now = page.locator("button:has-text('Not Now')").first
-        if not_now.is_visible(timeout=1500):
-            not_now.click()
-    except Exception:
-        pass
-
-    # Open the top/matching conversation thread
-    target_thread = None
-    if creator_username:
+    for dismiss_text in ["Not Now", "Not now", "Cancel"]:
         try:
-            target_thread = page.locator(f"text='{creator_username}'").first
-            if target_thread.is_visible(timeout=2000):
-                target_thread.click()
-                time.sleep(2)
+            btn = page.locator(f"button:has-text('{dismiss_text}')").first
+            if btn.is_visible(timeout=1000):
+                btn.click()
+                time.sleep(1)
         except Exception:
             pass
 
-    if not target_thread:
-        # Default to first conversation in list
-        try:
-            first_chat = page.locator("div[role='listitem'], div[role='button'][tabindex='0']").first
-            first_chat.click()
-            time.sleep(2)
-        except Exception:
-            pass
+    # Map creator username (lowercase, stripped of @) to task
+    creator_to_task = {}
+    for task in waiting_tasks:
+        creator = (task.get("creatorUsername") or "").strip().lower().lstrip("@")
+        if creator:
+            creator_to_task[creator] = task
 
-    start_time = time.time()
-    while time.time() - start_time < max_wait_sec:
-        # 1. Check for interactive ManyChat buttons in the chat (e.g. 'Send Link', 'Click here', 'Get PDF')
-        button_selectors = [
-            "div[role='button']:has-text('Link')",
-            "div[role='button']:has-text('PDF')",
-            "div[role='button']:has-text('Guide')",
-            "div[role='button']:has-text('Access')",
-            "div[role='button']:has-text('Download')",
-            "div[role='button']:has-text('Send')",
-            "div[role='button']:has-text('Yes')",
-            "button:has-text('Link')",
-            "button:has-text('Access')",
-        ]
-        for b_sel in button_selectors:
-            try:
-                btn = page.locator(b_sel).last
-                if btn.is_visible(timeout=1000):
-                    btn_text = btn.inner_text().strip()
-                    log.info("🤖 Detected interactive ManyChat button: '%s' - Clicking it!", btn_text)
-                    btn.click()
-                    time.sleep(3)
+    # Find conversation rows in inbox sidebar
+    chat_rows = page.locator("div[role='listitem'], div[role='button'][tabindex='0']").all()
+    log.info("Found %d conversation threads in inbox", len(chat_rows))
+
+    checked = 0
+    for chat in chat_rows[:10]:  # inspect top 10 active conversation threads
+        try:
+            chat_text = chat.inner_text().strip().lower()
+
+            matched_task = None
+            matched_creator_key = None
+            for c_name, t in creator_to_task.items():
+                if c_name in chat_text:
+                    matched_task = t
+                    matched_creator_key = c_name
                     break
-            except Exception:
-                pass
 
-        # 2. Search message text for extracted URLs
-        try:
-            # Grab all recent text from chat bubbles
-            messages = page.locator("div[dir='auto']").all_inner_texts()
-            full_text = " ".join(messages)
-            urls = URL_REGEX.findall(full_text)
-            if urls:
-                # Filter out instagram.com internal links
-                valid_links = [u for u in urls if "instagram.com" not in u.lower() and "cdninstagram.com" not in u.lower()]
+            # If only 1 waiting task and this is the very top thread, check it
+            if not matched_task and len(waiting_tasks) == 1 and checked == 0:
+                matched_task = waiting_tasks[0]
+
+            if matched_task:
+                creator_name = matched_task.get("creatorUsername") or "creator"
+                action_id = matched_task.get("actionId")
+                log.info("💬 Checking DM thread for @%s (action: %s)...", creator_name, action_id)
+                chat.click()
+                time.sleep(2)
+
+                # 1. Click interactive ManyChat buttons if present
+                button_selectors = [
+                    "div[role='button']:has-text('Link')",
+                    "div[role='button']:has-text('PDF')",
+                    "div[role='button']:has-text('Guide')",
+                    "div[role='button']:has-text('Access')",
+                    "div[role='button']:has-text('Download')",
+                    "div[role='button']:has-text('Send')",
+                    "div[role='button']:has-text('Yes')",
+                    "button:has-text('Link')",
+                    "button:has-text('Access')",
+                    "button:has-text('Download')",
+                    "button:has-text('Send')",
+                    "button:has-text('PDF')",
+                ]
+                for b_sel in button_selectors:
+                    try:
+                        btn = page.locator(b_sel).last
+                        if btn.is_visible(timeout=1000):
+                            btn_text = btn.inner_text().strip()
+                            log.info("🤖 Clicking ManyChat button: '%s'", btn_text)
+                            btn.click()
+                            time.sleep(3)
+                            break
+                    except Exception:
+                        pass
+
+                # Check if clicking opened a new tab/window
+                popup_links = []
+                if len(page.context.pages) > 1:
+                    for extra_page in page.context.pages[1:]:
+                        p_url = extra_page.url
+                        if p_url and "instagram.com" not in p_url.lower() and p_url.startswith("http"):
+                            popup_links.append(p_url)
+                        try:
+                            extra_page.close()
+                        except Exception:
+                            pass
+
+                # 2. Extract resource URL from messages (text bubbles + a[href] tags)
+                messages = page.locator("div[dir='auto']").all_inner_texts()
+                full_text = " ".join(messages)
+                urls = URL_REGEX.findall(full_text)
+
+                # Also extract from <a> tags inside the chat view
+                try:
+                    a_locators = page.locator("a[href]").all()
+                    for a_loc in a_locators:
+                        h = a_loc.get_attribute("href")
+                        if h and h.startswith("http"):
+                            urls.append(h)
+                except Exception:
+                    pass
+
+                urls.extend(popup_links)
+
+                valid_links = [
+                    u for u in urls
+                    if "instagram.com" not in u.lower()
+                    and "cdninstagram.com" not in u.lower()
+                    and "facebook.com" not in u.lower()
+                ]
+
                 if valid_links:
-                    final_url = valid_links[-1] # latest link
+                    final_url = valid_links[-1]
                     if final_url.startswith("www."):
                         final_url = "https://" + final_url
-                    log.info("🎯 Found extracted resource link: %s", final_url)
-                    return final_url
+                    log.info("🎉 Harvested link for @%s: %s", creator_name, final_url)
+                    backend.submit_harvested_link(action_id, final_url)
+                    if matched_creator_key and matched_creator_key in creator_to_task:
+                        del creator_to_task[matched_creator_key]
+
+            checked += 1
         except Exception as e:
-            log.debug("Error checking messages: %s", e)
-
-        log.info("Waiting for creator DM... (%ds elapsed)", int(time.time() - start_time))
-        time.sleep(5)
-
-    log.warn("DM timeout: No link received within %d seconds", max_wait_sec)
-    return ""
+            log.debug("Thread check: %s", e)
 
 
 def run_worker_loop(backend: BackendClient, headless: bool = False, poll_interval: int = 15):
@@ -433,17 +497,22 @@ def run_worker_loop(backend: BackendClient, headless: bool = False, poll_interva
         # Send initial online heartbeat
         backend.send_heartbeat("ACTIVE", detected_username)
 
+        last_inbox_check = 0
+
         while True:
             try:
-                # Keep heartbeat fresh
                 backend.send_heartbeat("ACTIVE", detected_username)
 
-                tasks = backend.fetch_pending_comments()
-                pending = [t for t in tasks if t.get("status") in ("PENDING", "CLAIMED")]
+                all_tasks = backend.fetch_pending_comments()
+                need_comment = [t for t in all_tasks if is_task_comment_needed(t)]
+                waiting_for_dm = [t for t in all_tasks if t.get("status") == "CLAIMED" and not is_task_comment_needed(t)]
 
-                if pending:
-                    log.info("Found %d pending comment task(s)", len(pending))
-                    for task in pending:
+                # ==============================================================
+                # PRIORITY 1: High-Speed Commenting (Never blocks waiting for DMs)
+                # ==============================================================
+                if need_comment:
+                    log.info("⚡ Found %d Reel(s) needing comments. Processing rapidly without blocking...", len(need_comment))
+                    for task in need_comment:
                         action_id = task.get("actionId")
                         reel_url = task.get("reelUrl")
                         keyword = task.get("commentKeyword") or "LINK"
@@ -454,25 +523,36 @@ def run_worker_loop(backend: BackendClient, headless: bool = False, poll_interva
 
                         backend.send_heartbeat("COMMENTING", detected_username)
                         log.info("="*60)
-                        log.info("🎯 EXECUTING TASK: Comment '%s' on %s (by @%s)", keyword, reel_url, creator)
+                        log.info("🎯 RAPID COMMENT: Posting '%s' on %s (by @%s)", keyword, reel_url, creator)
                         log.info("="*60)
 
-                        # 1. Follow creator & post comment on Reel
+                        # Follow creator & post comment on Reel
                         success = post_comment_on_reel(page, reel_url, keyword, creator)
                         if success:
+                            # Mark as comment posted -> status stays CLAIMED and result confirms comment posted
                             backend.report_comment_posted(action_id, keyword)
+                            log.info("✅ Comment posted! Marked @%s as 'Waiting for DM'. Moving immediately to next Reel...", creator)
 
-                            # 2. Check DMs for creator's response & click buttons
-                            backend.send_heartbeat("CHECKING_DMS", detected_username)
-                            extracted_link = check_dm_and_extract_link(page, creator, max_wait_sec=45)
-                            if extracted_link:
-                                backend.submit_harvested_link(action_id, extracted_link)
-                            else:
-                                log.info("Link not extracted yet. The backend LinkHarvester will also continue listening via webhook.")
+                        # Short safe human jitter before next comment (3s)
+                        time.sleep(3)
 
-                        time.sleep(5)
+                    # After posting comments, immediately loop to continue without delay
+                    time.sleep(2)
+                    continue
+
+                # ==============================================================
+                # PRIORITY 2: Check DMs & Click ManyChat Buttons (Asynchronous)
+                # ==============================================================
+                now = time.time()
+                if waiting_for_dm and (now - last_inbox_check > 25):
+                    backend.send_heartbeat("CHECKING_DMS", detected_username)
+                    scan_inbox_and_harvest_links(page, waiting_for_dm, backend)
+                    last_inbox_check = now
                 else:
-                    log.debug("No pending comment tasks. Worker idling...")
+                    if waiting_for_dm:
+                        log.debug("No immediate comments pending. %d task(s) waiting for creator DM. Idling...", len(waiting_for_dm))
+                    else:
+                        log.debug("No pending comment tasks. Worker idling...")
 
             except Exception as e:
                 log.error("Error in worker loop: %s", e)

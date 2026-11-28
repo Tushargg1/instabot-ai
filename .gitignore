@@ -30,3 +30,5 @@ Thumbs.db
 
 workers/browser_profile/
 
+
+workers/__pycache__/
