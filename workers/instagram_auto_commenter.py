@@ -267,19 +267,56 @@ def post_comment_on_reel(page, reel_url: str, keyword: str, creator_username: st
         time.sleep(0.02)
     time.sleep(1)
 
-    # Click Post or press Enter
+    # Click Post or press Enter (ENSURING WE NEVER CLICK 'Repost'!)
     posted = False
+    time.sleep(0.5)
+
+    # 1. Search for exact 'Post' button specifically inside the comment form (strictly NOT 'Repost')
     try:
-        post_btn = page.locator("div[role='button']:has-text('Post'), button:has-text('Post')").first
-        if post_btn.is_visible(timeout=2000):
-            post_btn.click()
-            posted = True
+        exact_post_btn = None
+        form_post = comment_box.locator("xpath=ancestor::form//div[@role='button' or self::button]").filter(
+            has_text=re.compile(r"^\s*Post\s*$", re.IGNORECASE)
+        ).first
+        if form_post.is_visible(timeout=1000):
+            exact_post_btn = form_post
         else:
-            comment_box.press("Enter")
+            candidates = page.locator("div[role='button'], button").filter(
+                has_text=re.compile(r"^\s*Post\s*$", re.IGNORECASE)
+            ).all()
+            for cand in candidates:
+                txt = cand.inner_text().strip().lower()
+                if txt == "post":  # strictly 'post', never 'repost'
+                    exact_post_btn = cand
+                    break
+
+        if exact_post_btn:
+            log.info("Clicking exact comment 'Post' button...")
+            exact_post_btn.click()
             posted = True
+            time.sleep(1.5)
     except Exception as e:
+        log.debug("Post button click error: %s", e)
+
+    # 2. If text is still in the comment box, press Enter to submit
+    try:
+        current_val = comment_box.input_value()
+    except Exception:
+        current_val = ""
+
+    if current_val:
+        log.info("Submitting comment via Enter key in comment box...")
         comment_box.press("Enter")
         posted = True
+        time.sleep(2)
+
+    # Dismiss any accidental Repost or Cancel modal if visible
+    for dismiss_sel in ["button:has-text('Cancel')", "div[role='button']:has-text('Cancel')"]:
+        try:
+            c_btn = page.locator(dismiss_sel).first
+            if c_btn.is_visible(timeout=800):
+                c_btn.click()
+        except Exception:
+            pass
 
     time.sleep(3)
     log.info("✅ Comment '%s' posted successfully on %s", keyword, reel_url)
