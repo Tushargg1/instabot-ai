@@ -377,13 +377,25 @@ def scan_inbox_and_harvest_links(page, waiting_tasks: list, backend: BackendClie
     page.goto("https://www.instagram.com/direct/inbox/", wait_until="domcontentloaded")
     time.sleep(3)
 
-    # Dismiss notification prompt if shown
-    for dismiss_text in ["Not Now", "Not now", "Cancel"]:
+    # Dismiss any open modal dialogs (e.g. 'Switch accounts', notifications)
+    try:
+        page.keyboard.press("Escape")
+        time.sleep(0.5)
+    except Exception:
+        pass
+
+    for dismiss_sel in [
+        "div[role='dialog'] svg[aria-label='Close']",
+        "div[role='dialog'] button:has(svg[aria-label='Close'])",
+        "svg[aria-label='Close']",
+        "button:has-text('Not Now')",
+        "button:has-text('Cancel')",
+    ]:
         try:
-            btn = page.locator(f"button:has-text('{dismiss_text}')").first
-            if btn.is_visible(timeout=1000):
+            btn = page.locator(dismiss_sel).first
+            if btn.is_visible(timeout=800):
                 btn.click()
-                time.sleep(1)
+                time.sleep(0.5)
         except Exception:
             pass
 
@@ -394,9 +406,11 @@ def scan_inbox_and_harvest_links(page, waiting_tasks: list, backend: BackendClie
         if creator:
             creator_to_task[creator] = task
 
-    # Find conversation rows in inbox sidebar
-    chat_rows = page.locator("div[role='listitem'], div[role='button'][tabindex='0']").all()
-    log.info("Found %d conversation threads in inbox", len(chat_rows))
+    # Find conversation thread links ONLY (never click account switcher or top buttons)
+    chat_rows = page.locator("a[href*='/direct/t/']").all()
+    if not chat_rows:
+        chat_rows = page.locator("div[role='listitem'] a, div[role='row'] a, div[aria-label*='Chats' i] a").all()
+    log.info("Found %d DM conversation threads in inbox", len(chat_rows))
 
     checked = 0
     for chat in chat_rows[:10]:  # inspect top 10 active conversation threads
@@ -441,16 +455,25 @@ def scan_inbox_and_harvest_links(page, waiting_tasks: list, backend: BackendClie
                 creator_name = matched_task.get("creatorUsername") or "creator"
                 action_id = matched_task.get("actionId")
                 log.info("💬 Checking DM thread for @%s (action: %s)...", creator_name, action_id)
+                
+                # Close any lingering dialog before opening chat
+                try:
+                    page.keyboard.press("Escape")
+                except Exception:
+                    pass
+
                 chat.click()
                 time.sleep(2.5)
 
-                # Helper to collect links from chat
+                # Helper to collect links strictly from chat message area
                 def get_current_links():
-                    msgs = page.locator("div[dir='auto']").all_inner_texts()
+                    msgs = page.locator("div[role='main'] div[dir='auto']").all_inner_texts()
+                    if not msgs:
+                        msgs = page.locator("div[dir='auto']").all_inner_texts()
                     f_text = " ".join(msgs)
                     found = URL_REGEX.findall(f_text)
                     try:
-                        a_tags = page.locator("a[href]").all()
+                        a_tags = page.locator("div[role='main'] a[href]").all()
                         for a in a_tags:
                             h = a.get_attribute("href")
                             if h and h.startswith("http"):
@@ -464,27 +487,27 @@ def scan_inbox_and_harvest_links(page, waiting_tasks: list, backend: BackendClie
                         and "facebook.com" not in u.lower()
                     ]
 
-                # 1. Click interactive ManyChat buttons if present
+                # 1. Click interactive ManyChat buttons in the conversation area
                 button_selectors = [
-                    "div[role='button']:has-text('Link')",
-                    "div[role='button']:has-text('PDF')",
-                    "div[role='button']:has-text('Guide')",
-                    "div[role='button']:has-text('Access')",
-                    "div[role='button']:has-text('Download')",
-                    "div[role='button']:has-text('Send')",
-                    "div[role='button']:has-text('Yes')",
-                    "div[role='button']:has-text('Get')",
-                    "div[role='button']:has-text('Tap')",
-                    "div[role='button']:has-text('View')",
-                    "div[role='button']:has-text('Certificate')",
-                    "div[role='button']:has-text('Click')",
-                    "button:has-text('Link')",
-                    "button:has-text('Access')",
-                    "button:has-text('Download')",
-                    "button:has-text('Send')",
-                    "button:has-text('PDF')",
-                    "button:has-text('Get')",
-                    "button:has-text('View')",
+                    "div[role='main'] div[role='button']:has-text('Link')",
+                    "div[role='main'] div[role='button']:has-text('PDF')",
+                    "div[role='main'] div[role='button']:has-text('Guide')",
+                    "div[role='main'] div[role='button']:has-text('Access')",
+                    "div[role='main'] div[role='button']:has-text('Download')",
+                    "div[role='main'] div[role='button']:has-text('Send')",
+                    "div[role='main'] div[role='button']:has-text('Yes')",
+                    "div[role='main'] div[role='button']:has-text('Get')",
+                    "div[role='main'] div[role='button']:has-text('Tap')",
+                    "div[role='main'] div[role='button']:has-text('View')",
+                    "div[role='main'] div[role='button']:has-text('Certificate')",
+                    "div[role='main'] div[role='button']:has-text('Click')",
+                    "div[role='main'] button:has-text('Link')",
+                    "div[role='main'] button:has-text('Access')",
+                    "div[role='main'] button:has-text('Download')",
+                    "div[role='main'] button:has-text('Send')",
+                    "div[role='main'] button:has-text('PDF')",
+                    "div[role='main'] button:has-text('Get')",
+                    "div[role='main'] button:has-text('View')",
                 ]
                 for b_sel in button_selectors:
                     try:
@@ -500,7 +523,7 @@ def scan_inbox_and_harvest_links(page, waiting_tasks: list, backend: BackendClie
 
                 # Also click any card buttons inside the last message bubble
                 try:
-                    last_cards = page.locator("div[role='row'] div[role='button'], div[dir='auto'] ~ div[role='button']").all()
+                    last_cards = page.locator("div[role='main'] div[role='row'] div[role='button'], div[role='main'] div[dir='auto'] ~ div[role='button']").all()
                     for mb in last_cards[-2:]:
                         if mb.is_visible(timeout=800):
                             m_txt = mb.inner_text().strip()
