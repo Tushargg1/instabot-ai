@@ -190,20 +190,28 @@ export default function ManualActionsPage() {
 
                     {/* Harvested Link / Result */}
                     <td className="px-6 py-4">
-                      {action.result ? (
-                        <div className="flex items-center gap-2 max-w-[260px]">
+                      {action.result && (action.result.startsWith('http://') || action.result.startsWith('https://')) ? (
+                        <div className="flex items-center gap-2 max-w-[280px]">
                           <a
                             href={action.result}
                             target="_blank"
                             rel="noreferrer"
-                            className="text-xs font-medium text-emerald-700 bg-emerald-50 px-2.5 py-1.5 rounded-lg border border-emerald-200 hover:bg-emerald-100 truncate block flex-1"
+                            className="text-xs font-semibold text-emerald-700 bg-emerald-50 px-2.5 py-1.5 rounded-lg border border-emerald-200 hover:bg-emerald-100 truncate block flex-1"
                             title={action.result}
                           >
                             🔗 {action.result}
                           </a>
                         </div>
+                      ) : action.result ? (
+                        <div className="text-xs text-blue-800 bg-blue-50/80 p-2 rounded-lg border border-blue-200 max-w-[280px]" title={action.result}>
+                          <p className="line-clamp-2 leading-relaxed">{action.result}</p>
+                          <span className="text-[10px] text-blue-500 font-medium mt-0.5 block">⏳ Waiting for creator DM link</span>
+                        </div>
                       ) : (
-                        <span className="text-xs text-gray-400 italic">Awaiting creator DM reply...</span>
+                        <span className="text-xs text-gray-400 italic flex items-center gap-1">
+                          <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />
+                          Awaiting comment / DM reply...
+                        </span>
                       )}
                     </td>
 
