@@ -131,8 +131,44 @@ def login_flow():
         log.info("✅ Login profile saved! You can now run the worker with: python instagram_auto_commenter.py")
 
 
-def post_comment_on_reel(page, reel_url: str, keyword: str) -> bool:
-    """Navigates to the Reel and posts the keyword comment."""
+def ensure_following_creator(page, creator_username: str = None) -> bool:
+    """
+    Ensures our comment worker follows the creator before posting the comment.
+    ManyChat bots check follower status before sending the resource DM.
+    """
+    log.info("Checking if creator (@%s) is followed...", creator_username or "creator")
+    try:
+        # Search for 'Follow' button on the Reel view (excluding 'Following' and 'Requested')
+        follow_selectors = [
+            "header button:has-text('Follow')",
+            "header div[role='button']:has-text('Follow')",
+            "button:has-text('Follow')",
+            "div[role='button']:has-text('Follow')",
+        ]
+
+        followed = False
+        for sel in follow_selectors:
+            loc = page.locator(sel).first
+            if loc.is_visible(timeout=1500):
+                txt = loc.inner_text().strip()
+                if txt.lower() == "follow":
+                    log.info("👤 Creator is not followed yet. Clicking 'Follow' button...")
+                    loc.click()
+                    time.sleep(2)
+                    log.info("✅ Successfully followed creator!")
+                    followed = True
+                    break
+
+        if not followed:
+            log.info("Creator is already followed or Follow button not shown on Reel.")
+        return True
+    except Exception as e:
+        log.debug("Follow check: %s", e)
+        return False
+
+
+def post_comment_on_reel(page, reel_url: str, keyword: str, creator_username: str = None) -> bool:
+    """Navigates to the Reel, follows the creator first, then posts the keyword comment."""
     log.info("Navigating to Reel: %s", reel_url)
     page.goto(reel_url, wait_until="domcontentloaded")
     time.sleep(3)
@@ -147,7 +183,11 @@ def post_comment_on_reel(page, reel_url: str, keyword: str) -> bool:
         except Exception:
             pass
 
-    # Find comment input box
+    # Step 1: Follow the creator first!
+    ensure_following_creator(page, creator_username)
+    time.sleep(1)
+
+    # Step 2: Find comment input box
     comment_box = None
     selectors = [
         "textarea[aria-label*='comment' i]",
@@ -365,8 +405,8 @@ def run_worker_loop(backend: BackendClient, headless: bool = False, poll_interva
                         log.info("🎯 EXECUTING TASK: Comment '%s' on %s (by @%s)", keyword, reel_url, creator)
                         log.info("="*60)
 
-                        # 1. Post Comment on Reel
-                        success = post_comment_on_reel(page, reel_url, keyword)
+                        # 1. Follow creator & post comment on Reel
+                        success = post_comment_on_reel(page, reel_url, keyword, creator)
                         if success:
                             backend.report_comment_posted(action_id, keyword)
 
