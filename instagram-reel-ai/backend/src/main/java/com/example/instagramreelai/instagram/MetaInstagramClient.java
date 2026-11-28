@@ -104,6 +104,39 @@ public class MetaInstagramClient implements InstagramClient {
     }
 
     @Override
+    public Optional<String> postComment(String mediaId, String message, String accessToken) {
+        if (mediaId == null || mediaId.isBlank() || message == null || message.isBlank() || accessToken == null || accessToken.isBlank()) {
+            return Optional.empty();
+        }
+        try {
+            String url = graphApiBase() + "/" + mediaId + "/comments";
+            String body = objectMapper.writeValueAsString(java.util.Map.of("message", message));
+
+            HttpRequest request = HttpRequest.newBuilder()
+                    .uri(URI.create(url))
+                    .header("Content-Type", "application/json")
+                    .header("Authorization", "Bearer " + accessToken)
+                    .POST(HttpRequest.BodyPublishers.ofString(body))
+                    .build();
+
+            HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+            if (response.statusCode() == 200 || response.statusCode() == 201) {
+                JsonNode json = objectMapper.readTree(response.body());
+                String commentId = json.path("id").asText(null);
+                log.info("Successfully posted comment on mediaId={}: commentId={}", mediaId, commentId);
+                return Optional.ofNullable(commentId);
+            } else {
+                log.warn("Meta API postComment failed on mediaId={}, status={}, body={}",
+                        mediaId, response.statusCode(), response.body());
+                return Optional.empty();
+            }
+        } catch (Exception e) {
+            log.error("Error posting comment on mediaId={}", mediaId, e);
+            return Optional.empty();
+        }
+    }
+
+    @Override
     public Optional<InstagramUserProfile> getUserProfile(String igsid, String accessToken) {
         if (igsid == null || igsid.isBlank() || accessToken == null || accessToken.isBlank()) {
             return Optional.empty();

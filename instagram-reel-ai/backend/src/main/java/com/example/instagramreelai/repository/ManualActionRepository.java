@@ -29,6 +29,8 @@ public interface ManualActionRepository extends JpaRepository<ManualAction, UUID
 
     List<ManualAction> findByStatusInOrderByCreatedAtDesc(Collection<ManualActionStatus> statuses);
 
+    List<ManualAction> findByStatusAndActionTypeOrderByCreatedAtAsc(ManualActionStatus status, String actionType);
+
     long countByStatus(ManualActionStatus status);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)

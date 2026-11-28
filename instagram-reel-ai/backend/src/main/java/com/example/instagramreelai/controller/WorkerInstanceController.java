@@ -1,20 +1,22 @@
 package com.example.instagramreelai.controller;
 
 import com.example.instagramreelai.dto.WorkerInstanceResponse;
+import com.example.instagramreelai.service.AutomatedCommentWorkerService;
 import com.example.instagramreelai.service.WorkerRegistryService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
+import java.util.Map;
+import java.util.UUID;
 
 @RestController
 @RequestMapping("/api/workers")
 @RequiredArgsConstructor
 public class WorkerInstanceController {
     private final WorkerRegistryService workerRegistryService;
+    private final AutomatedCommentWorkerService automatedCommentWorkerService;
 
     @GetMapping("/active")
     public ResponseEntity<List<WorkerInstanceResponse>> active() {
@@ -24,5 +26,26 @@ public class WorkerInstanceController {
     @GetMapping("/stale")
     public ResponseEntity<List<WorkerInstanceResponse>> stale() {
         return ResponseEntity.ok(workerRegistryService.listStale());
+    }
+
+    /**
+     * Retrieves pending comment tasks for automated background workers.
+     */
+    @GetMapping("/tasks/pending-comments")
+    public ResponseEntity<List<Map<String, Object>>> getPendingComments() {
+        return ResponseEntity.ok(automatedCommentWorkerService.getPendingCommentTasks());
+    }
+
+    /**
+     * Endpoint for a worker to report that it commented on an Instagram Reel.
+     */
+    @PostMapping("/tasks/{actionId}/report-comment")
+    public ResponseEntity<?> reportComment(
+            @PathVariable UUID actionId,
+            @RequestBody(required = false) Map<String, String> body) {
+        String workerName = body != null ? body.get("workerName") : "worker-auto";
+        String commentText = body != null ? body.get("commentText") : null;
+        automatedCommentWorkerService.reportCommentPosted(actionId, workerName, commentText);
+        return ResponseEntity.ok(Map.of("status", "COMMENT_REPORTED", "actionId", actionId));
     }
 }

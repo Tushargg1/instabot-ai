@@ -31,6 +31,12 @@ public class MockInstagramClient implements InstagramClient {
     }
 
     @Override
+    public Optional<String> postComment(String mediaId, String message, String accessToken) {
+        log.info("[MOCK] Posting comment on mediaId={}: '{}'", mediaId, message);
+        return Optional.of("mock_comment_" + java.util.UUID.randomUUID());
+    }
+
+    @Override
     public boolean verifyWebhook(String verifyToken, String challenge) {
         log.info("[MOCK] Verifying webhook with token={}", verifyToken);
         return true;

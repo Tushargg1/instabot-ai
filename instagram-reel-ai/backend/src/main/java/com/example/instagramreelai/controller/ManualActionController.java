@@ -74,7 +74,7 @@ public class ManualActionController {
     public ResponseEntity<ManualActionDto> autoExecute(
             @PathVariable UUID id,
             Authentication authentication) {
-        return ResponseEntity.ok(manualActionService.claim(id, authentication.getName(), 600));
+        return ResponseEntity.ok(manualActionService.autoExecute(id, authentication.getName()));
     }
 
     @PostMapping("/{id}/fail")

@@ -80,6 +80,8 @@ public class WebhookService {
         boolean hasReelAttachment = false;
         String reelMediaUrl = null;
         String reelMediaId = null;
+        String reelCaption = null;
+        String reelCreator = null;
 
         if (rawAttachments.isArray() && !rawAttachments.isEmpty()) {
             JsonNode firstAtt = rawAttachments.get(0);
@@ -92,6 +94,10 @@ public class WebhookService {
                 reelMediaId = payload.has("reel_video_id")
                         ? payload.path("reel_video_id").asText(null)
                         : payload.path("id").asText(null);
+                reelCaption = payload.path("title").asText(null);
+                if (payload.has("owner") && payload.path("owner").has("username")) {
+                    reelCreator = payload.path("owner").path("username").asText(null);
+                }
 
                 // If Instagram omitted the direct URL in webhook payload, attempt to reconstruct shortcode URL
                 if ((reelMediaUrl == null || reelMediaUrl.isBlank()) && reelMediaId != null && !reelMediaId.isBlank()) {
@@ -127,6 +133,8 @@ public class WebhookService {
         final InstagramAccount finalAccount = account;
         final String finalMediaUrl = reelMediaUrl;
         final String finalMediaId = reelMediaId;
+        final String finalCaption = reelCaption;
+        final String finalCreator = reelCreator;
 
         // ── Fast-path auto-reply thread ──
         Thread t = new Thread(() -> {
@@ -197,8 +205,20 @@ public class WebhookService {
             reel = reelRepository.findByCanonicalKey(canonical.key()).orElseThrow(() -> race);
         }
 
+        boolean reelUpdated = false;
+        if (finalCaption != null && !finalCaption.isBlank() && (reel.getCaption() == null || reel.getCaption().isBlank())) {
+            reel.setCaption(finalCaption);
+            reelUpdated = true;
+        }
+        if (finalCreator != null && !finalCreator.isBlank() && (reel.getCreatorUsername() == null || reel.getCreatorUsername().isBlank())) {
+            reel.setCreatorUsername(finalCreator);
+            reelUpdated = true;
+        }
         if (videoPlatform != null && !videoPlatform.equalsIgnoreCase(reel.getPlatform())) {
             reel.setPlatform(videoPlatform);
+            reelUpdated = true;
+        }
+        if (reelUpdated) {
             reelRepository.save(reel);
         }
 

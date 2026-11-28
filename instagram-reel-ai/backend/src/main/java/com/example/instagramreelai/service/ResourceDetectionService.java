@@ -40,16 +40,21 @@ public class ResourceDetectionService {
     private static final Pattern URL = Pattern.compile(
             "(?i)\\b(?:https?://|www\\.)[^\\s<>\\[\\]{}\\\"']+");
     private static final Pattern COMMENT = Pattern.compile(
-            "(?iu)\\b(?:comment|reply)\\s+(?:with\\s+)?(?:the\\s+)?(?:(?:word|keyword)\\s+)?[\\\"'`]?([\\p{L}\\p{N}][\\p{L}\\p{N}_-]{0,49})");
+            "(?iu)\\b(?:comment|reply|type|drop|leave)\\s+(?:a\\s+)?(?:comment\\s+)?(?:with\\s+)?(?:the\\s+)?(?:(?:word|keyword)\\s+)?[\\\"'`“„‟«»‘’‚‛]?([\\p{L}\\p{N}][\\p{L}\\p{N}_-]{0,49})[\\\"'`“„‟«»‘’‚‛]?");
+    private static final Pattern DROP_IN_COMMENTS = Pattern.compile(
+            "(?iu)\\b(?:drop|type|say|leave)\\s+[\\\"'`“„‟«»‘’‚‛]?([\\p{L}\\p{N}][\\p{L}\\p{N}_-]{1,49})[\\\"'`“„‟«»‘’‚‛]?\\s+(?:below|in\\s+the\\s+comments|in\\s+comments|down\\s+below)");
+    private static final Pattern COMMENT_RESOURCE_INTENT = Pattern.compile(
+            "(?iu)\\b(?:comment|reply|drop|leave)\\s+(?:anything|below|here|down\\s+below|fast)?\\s*(?:to\\s+get|for|to\\s+receive|and\\s+i(?:'ll|\\s+will)?\\s+(?:dm|send))?\\s+(?:the\\s+|a\\s+|free\\s+|all\\s+)*(pdf|link|guide|template|cheatsheet|blueprint|roadmap|doc|drive|access|tool|code|checklist|prompt|prompts|course|tutorial|tutorials|freebie|assets)\\b");
     private static final Pattern DM = Pattern.compile(
-            "(?iu)\\b(?:(?:dm|message)\\s+(?:me\\s+)?|send\\s+me\\s+(?:a\\s+)?(?:dm|message)\\s+)(?:with\\s+)?(?:the\\s+)?(?:(?:word|keyword)\\s+)?[\\\"'`]?([\\p{L}\\p{N}][\\p{L}\\p{N}_-]{0,49})");
+            "(?iu)\\b(?:(?:dm|message)\\s+(?:me\\s+)?|send\\s+me\\s+(?:a\\s+)?(?:dm|message)\\s+)(?:with\\s+)?(?:the\\s+)?(?:(?:word|keyword)\\s+)?[\\\"'`“„‟«»‘’‚‛]?([\\p{L}\\p{N}][\\p{L}\\p{N}_-]{0,49})[\\\"'`“„‟«»‘’‚‛]?");
     private static final Pattern LINK_IN_BIO = Pattern.compile(
             "(?iu)\\b(?:link(?:'s|\\s+is)?\\s+(?:in|on)\\s+(?:my|our|the)\\s+bio|check\\s+(?:my|our|the)\\s+bio|bio\\s+link)\\b");
     private static final Pattern FOLLOW = Pattern.compile(
             "(?iu)\\b(?:follow(?:ing)?\\s+(?:me|us|@[\\p{L}\\p{N}._]+|my\\s+account|our\\s+account)|must\\s+be\\s+following|follow\\s+for)\\b");
     private static final Set<String> NON_KEYWORDS = Set.of(
             "a", "an", "and", "below", "down", "for", "here", "if", "in", "me",
-            "on", "the", "this", "to", "what", "with", "your");
+            "on", "the", "this", "to", "what", "with", "your", "anything", "fast",
+            "you", "my", "our", "it", "so", "that", "all", "get", "got", "or", "is", "are", "be");
 
     private final ReelRepository reelRepository;
     private final ReelResourceRepository resourceRepository;
@@ -63,7 +68,13 @@ public class ResourceDetectionService {
         Reel reel = reelRepository.findById(reelId)
                 .orElseThrow(() -> new IllegalArgumentException("Reel not found: " + reelId));
         String transcript = reel.getTranscript() == null ? null : reel.getTranscript().getTranscript();
-        ResourceDetectionResult detection = detect(transcript, reel.getCaption());
+        String summaryText = null;
+        if (reel.getSummary() != null) {
+            summaryText = (reel.getSummary().getTitle() != null ? reel.getSummary().getTitle() : "")
+                    + " " + (reel.getSummary().getSummary() != null ? reel.getSummary().getSummary() : "")
+                    + " " + (reel.getSummary().getActionItems() != null ? reel.getSummary().getActionItems() : "");
+        }
+        ResourceDetectionResult detection = detect(transcript, reel.getCaption(), summaryText);
 
         ReelResource resource = resourceRepository.findByReelId(reelId)
                 .orElseGet(() -> ReelResource.builder().reel(reel).requestCount(0L).build());
@@ -150,28 +161,42 @@ public class ResourceDetectionService {
     }
 
     public ResourceDetectionResult detect(String transcript, String caption) {
-        Candidate url = firstMatch(URL, transcript, caption, 0);
+        return detect(transcript, caption, null);
+    }
+
+    public ResourceDetectionResult detect(String transcript, String caption, String summary) {
+        Candidate url = firstMatch(URL, transcript, caption, summary, 0);
         if (url != null) {
             return new ResourceDetectionResult(AVAILABLE, "URL", normalizeUrl(url.value()),
                     null, null, url.source());
         }
 
-        Candidate comment = keywordMatch(COMMENT, transcript, caption);
+        Candidate comment = keywordMatch(COMMENT, transcript, caption, summary);
         if (comment != null) {
             return action("COMMENT_KEYWORD", "COMMENT", comment);
         }
 
-        Candidate dm = keywordMatch(DM, transcript, caption);
+        Candidate drop = keywordMatch(DROP_IN_COMMENTS, transcript, caption, summary);
+        if (drop != null) {
+            return action("COMMENT_KEYWORD", "COMMENT", drop);
+        }
+
+        Candidate intent = keywordMatch(COMMENT_RESOURCE_INTENT, transcript, caption, summary);
+        if (intent != null) {
+            return action("COMMENT_KEYWORD", "COMMENT", new Candidate(intent.value().toUpperCase(Locale.ROOT), intent.source()));
+        }
+
+        Candidate dm = keywordMatch(DM, transcript, caption, summary);
         if (dm != null) {
             return action("DM_KEYWORD", "DM", dm);
         }
 
-        Candidate bio = firstMatch(LINK_IN_BIO, transcript, caption, 0);
+        Candidate bio = firstMatch(LINK_IN_BIO, transcript, caption, summary, 0);
         if (bio != null) {
             return action("LINK_IN_BIO", "LINK_IN_BIO", new Candidate(null, bio.source()));
         }
 
-        Candidate follow = firstMatch(FOLLOW, transcript, caption, 0);
+        Candidate follow = firstMatch(FOLLOW, transcript, caption, summary, 0);
         if (follow != null) {
             return action("FOLLOW_REQUIRED", "FOLLOW", new Candidate(null, follow.source()));
         }
@@ -184,11 +209,12 @@ public class ResourceDetectionService {
                 candidate.value(), candidate.source());
     }
 
-    private Candidate keywordMatch(Pattern pattern, String transcript, String caption) {
+    private Candidate keywordMatch(Pattern pattern, String transcript, String caption, String summary) {
         Candidate transcriptMatch = keywordMatchInText(pattern, transcript, "transcript");
-        return transcriptMatch != null
-                ? transcriptMatch
-                : keywordMatchInText(pattern, caption, "caption");
+        if (transcriptMatch != null) return transcriptMatch;
+        Candidate captionMatch = keywordMatchInText(pattern, caption, "caption");
+        if (captionMatch != null) return captionMatch;
+        return keywordMatchInText(pattern, summary, "summary");
     }
 
     private Candidate keywordMatchInText(Pattern pattern, String text, String source) {
@@ -198,16 +224,19 @@ public class ResourceDetectionService {
         Matcher matcher = pattern.matcher(text);
         while (matcher.find()) {
             String value = trimTrailingPunctuation(matcher.group(1));
-            if (!NON_KEYWORDS.contains(value.toLowerCase(Locale.ROOT))) {
+            if (value != null && !value.isBlank() && !NON_KEYWORDS.contains(value.toLowerCase(Locale.ROOT))) {
                 return new Candidate(value.toUpperCase(Locale.ROOT), source);
             }
         }
         return null;
     }
 
-    private Candidate firstMatch(Pattern pattern, String transcript, String caption, int group) {
+    private Candidate firstMatch(Pattern pattern, String transcript, String caption, String summary, int group) {
         Candidate transcriptMatch = match(pattern, transcript, "transcript", group);
-        return transcriptMatch != null ? transcriptMatch : match(pattern, caption, "caption", group);
+        if (transcriptMatch != null) return transcriptMatch;
+        Candidate captionMatch = match(pattern, caption, "caption", group);
+        if (captionMatch != null) return captionMatch;
+        return match(pattern, summary, "summary", group);
     }
 
     private Candidate match(Pattern pattern, String text, String source, int group) {
@@ -226,11 +255,13 @@ public class ResourceDetectionService {
     }
 
     private String trimTrailingPunctuation(String value) {
-        int end = value.length();
-        while (end > 0 && ".,;:!?)]}".indexOf(value.charAt(end - 1)) >= 0) {
+        if (value == null) return null;
+        String trimmed = value.replaceAll("^[\\\"'`“„‟«»‘’‚‛]+|[\\\"'`“„‟«»‘’‚‛]+$", "").trim();
+        int end = trimmed.length();
+        while (end > 0 && ".,;:!?)]}\"'`“„‟«»‘’‚‛".indexOf(trimmed.charAt(end - 1)) >= 0) {
             end--;
         }
-        return value.substring(0, end);
+        return trimmed.substring(0, end).replaceAll("^[\\\"'`“„‟«»‘’‚‛]+|[\\\"'`“„‟«»‘’‚‛]+$", "").trim();
     }
 
     private String resolvePayload(ResourceDetectionResult detection, Reel reel) {

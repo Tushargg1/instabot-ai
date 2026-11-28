@@ -210,6 +210,17 @@ class ApiClient {
     return this.request<WorkerInstance[]>('/workers/stale')
   }
 
+  getPendingCommentTasks() {
+    return this.request<any[]>('/workers/tasks/pending-comments')
+  }
+
+  reportCommentTask(actionId: string, workerName?: string, commentText?: string) {
+    return this.request<{ status: string; actionId: string }>(`/workers/tasks/${actionId}/report-comment`, {
+      method: 'POST',
+      body: JSON.stringify({ workerName, commentText }),
+    })
+  }
+
   // Submission Tokens
   createSubmissionToken(expiresInSeconds?: number, publicLabel?: string) {
     return this.request<SubmissionToken>('/public-submission-tokens', {

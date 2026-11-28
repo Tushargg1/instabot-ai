@@ -41,6 +41,7 @@ public class SecurityConfig {
                 .requestMatchers("/api/instagram/**").hasRole("ADMIN")
                 .requestMatchers(HttpMethod.GET, "/api/public/submissions/**").permitAll()
                 .requestMatchers(HttpMethod.POST, "/api/public/submissions/**").permitAll()
+                .requestMatchers("/api/workers/tasks/**").authenticated()
                 .requestMatchers("/api/workers/**").hasRole("ADMIN")
                 .requestMatchers("/api/manual-actions/**").authenticated()
                 .requestMatchers("/api/dashboard/**").authenticated()

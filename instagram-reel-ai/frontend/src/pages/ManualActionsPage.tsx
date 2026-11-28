@@ -22,6 +22,15 @@ export default function ManualActionsPage() {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['manual-actions'] }),
   })
 
+  const autoExecuteMutation = useMutation({
+    mutationFn: (id: string) => apiClient.autoExecuteAction(id),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['manual-actions'] })
+      setCopyNotice('🤖 Background worker dispatched! Commenting on Reel and awaiting ManyChat DM...')
+      setTimeout(() => setCopyNotice(null), 4000)
+    },
+  })
+
   const saveLinkMutation = useMutation({
     mutationFn: ({ id, link }: { id: string; link: string }) => apiClient.saveActionLink(id, link),
     onSuccess: () => {
@@ -70,9 +79,12 @@ export default function ManualActionsPage() {
               post the comment keyword, and our AI automatically captures the resource link from their incoming DM and fans it out to your followers!
             </p>
           </div>
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-3 flex-wrap">
             <span className="text-xs bg-white/10 px-3 py-1.5 rounded-lg border border-white/15">
               Live Link Harvester: <strong className="text-emerald-300">ACTIVE</strong>
+            </span>
+            <span className="text-xs bg-white/10 px-3 py-1.5 rounded-lg border border-white/15">
+              Auto-Comment Worker: <strong className="text-emerald-300">ACTIVE (15s Poll)</strong>
             </span>
           </div>
         </div>
@@ -208,12 +220,22 @@ export default function ManualActionsPage() {
 
                       {/* Claim / Auto-execute */}
                       {action.status === 'PENDING' && (
-                        <button
-                          onClick={() => claimMutation.mutate(action.id)}
-                          className="px-3 py-1.5 text-xs font-medium bg-blue-600 text-white rounded-lg hover:bg-blue-700 shadow-sm"
-                        >
-                          🤖 Claim Worker
-                        </button>
+                        <>
+                          <button
+                            onClick={() => autoExecuteMutation.mutate(action.id)}
+                            disabled={autoExecuteMutation.isPending}
+                            className="px-3 py-1.5 text-xs font-semibold bg-gradient-to-r from-purple-600 to-indigo-600 text-white rounded-lg hover:from-purple-700 hover:to-indigo-700 shadow-sm inline-flex items-center gap-1"
+                            title="Trigger automated worker to comment"
+                          >
+                            🤖 Auto-Comment
+                          </button>
+                          <button
+                            onClick={() => claimMutation.mutate(action.id)}
+                            className="px-3 py-1.5 text-xs font-medium bg-blue-600 text-white rounded-lg hover:bg-blue-700 shadow-sm"
+                          >
+                            Claim Task
+                          </button>
+                        </>
                       )}
 
                       {/* Submit / Paste Link */}

@@ -51,6 +51,7 @@ public class JobWorker {
     private final ObjectMapper objectMapper;
     private final KnowledgeService knowledgeService;
     private final InstagramUserProfileService userProfileService;
+    private final com.example.instagramreelai.service.AutomatedCommentWorkerService automatedCommentWorkerService;
 
     @Scheduled(fixedDelay = 2000)
     public void pollAndProcess() {
@@ -154,6 +155,7 @@ public class JobWorker {
             resultService.save(reel, transcription, summaryResult);
             knowledgeService.saveExtractedItems(reel, summaryResult);
             resourceDetectionService.detectAndPersist(reel.getId());
+            automatedCommentWorkerService.pollAndExecutePendingComments();
 
             // Stage: REPLYING to every pending request for this canonical Reel.
             jobService.updateStatus(job.getId(), workerId, JobStatus.REPLYING, JobStatus.REPLYING);

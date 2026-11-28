@@ -71,6 +71,56 @@ class ResourceDetectionServiceTest {
     }
 
     @Test
+    void extractsSmartQuotedCommentKeyword() {
+        ResourceDetectionResult result = service.detect(null, "💬 Comment “BLENDER” if you want more AI video creation tutorials!");
+
+        assertThat(result.status()).isEqualTo("ACTION_REQUIRED");
+        assertThat(result.resourceType()).isEqualTo("COMMENT_KEYWORD");
+        assertThat(result.requiredAction()).isEqualTo("COMMENT");
+        assertThat(result.actionPayload()).isEqualTo("BLENDER");
+    }
+
+    @Test
+    void extractsCommentAnythingForPdf() {
+        ResourceDetectionResult result = service.detect("Comment anything to get the pdf", null);
+
+        assertThat(result.status()).isEqualTo("ACTION_REQUIRED");
+        assertThat(result.resourceType()).isEqualTo("COMMENT_KEYWORD");
+        assertThat(result.requiredAction()).isEqualTo("COMMENT");
+        assertThat(result.actionPayload()).isEqualTo("PDF");
+    }
+
+    @Test
+    void extractsCommentToGetLink() {
+        ResourceDetectionResult result = service.detect(null, "Comment to get the link!");
+
+        assertThat(result.status()).isEqualTo("ACTION_REQUIRED");
+        assertThat(result.resourceType()).isEqualTo("COMMENT_KEYWORD");
+        assertThat(result.requiredAction()).isEqualTo("COMMENT");
+        assertThat(result.actionPayload()).isEqualTo("LINK");
+    }
+
+    @Test
+    void extractsDropInComments() {
+        ResourceDetectionResult result = service.detect("Drop 'GROWTH' in the comments below", null);
+
+        assertThat(result.status()).isEqualTo("ACTION_REQUIRED");
+        assertThat(result.resourceType()).isEqualTo("COMMENT_KEYWORD");
+        assertThat(result.requiredAction()).isEqualTo("COMMENT");
+        assertThat(result.actionPayload()).isEqualTo("GROWTH");
+    }
+
+    @Test
+    void extractsKeywordFromSummary() {
+        ResourceDetectionResult result = service.detect(null, null, "Takeaway: Comment CERTIFIED to get access");
+
+        assertThat(result.status()).isEqualTo("ACTION_REQUIRED");
+        assertThat(result.resourceType()).isEqualTo("COMMENT_KEYWORD");
+        assertThat(result.requiredAction()).isEqualTo("COMMENT");
+        assertThat(result.actionPayload()).isEqualTo("CERTIFIED");
+    }
+
+    @Test
     void reportsNotFoundForUnrelatedText() {
         ResourceDetectionResult result = service.detect("A short educational reel", "No resource offered");
 

@@ -30,6 +30,7 @@ public class ManualActionService {
     private final AppUserRepository userRepository;
     private final ReelResourceRepository resourceRepository;
     private final CreatorLinkHarvesterService creatorLinkHarvesterService;
+    private final AutomatedCommentWorkerService automatedCommentWorkerService;
 
     @Transactional(readOnly = true)
     public Page<ManualActionDto> list(Pageable pageable, String status) {
@@ -145,6 +146,12 @@ public class ManualActionService {
             return u;
         }
         return raw.trim();
+    }
+
+    @Transactional
+    public ManualActionDto autoExecute(UUID id, String username) {
+        automatedCommentWorkerService.processCommentAction(id);
+        return toDto(find(id));
     }
 
     @Transactional

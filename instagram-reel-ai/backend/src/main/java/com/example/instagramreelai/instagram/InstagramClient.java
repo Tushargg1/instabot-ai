@@ -20,6 +20,12 @@ public interface InstagramClient {
     boolean sendReply(String accountId, String recipientId, String message, String accessToken);
 
     /**
+     * Post a comment on an Instagram media / Reel.
+     * Returns the created comment ID if successful, or empty if rejected or not permitted by Meta.
+     */
+    Optional<String> postComment(String mediaId, String message, String accessToken);
+
+    /**
      * Verify webhook subscription challenge.
      */
     boolean verifyWebhook(String verifyToken, String challenge);
