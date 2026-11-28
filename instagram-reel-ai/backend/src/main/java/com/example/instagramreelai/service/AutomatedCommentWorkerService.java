@@ -91,6 +91,21 @@ public class AutomatedCommentWorkerService {
     }
 
     @Transactional
+    public void recaptureAction(UUID actionId) {
+        ManualAction action = actionRepository.findById(actionId).orElse(null);
+        if (action == null) return;
+        action.setStatus(ManualActionStatus.PENDING);
+        action.setResult(null);
+        action.setFailureReason(null);
+        action.setClaimedAt(null);
+        action.setClaimedBy(null);
+        action.setLeaseExpiresAt(null);
+        action.setCompletedAt(null);
+        actionRepository.saveAndFlush(action);
+        processCommentAction(actionId);
+    }
+
+    @Transactional
     public void processCommentAction(UUID actionId) {
         ManualAction action = actionRepository.findById(actionId).orElse(null);
         if (action == null || action.getStatus() != ManualActionStatus.PENDING) {

@@ -77,6 +77,13 @@ public class ManualActionController {
         return ResponseEntity.ok(manualActionService.autoExecute(id, authentication.getName()));
     }
 
+    @PostMapping("/{id}/recapture")
+    public ResponseEntity<ManualActionDto> recapture(
+            @PathVariable UUID id,
+            Authentication authentication) {
+        return ResponseEntity.ok(manualActionService.recapture(id, authentication.getName()));
+    }
+
     @PostMapping("/{id}/fail")
     public ResponseEntity<ManualActionDto> fail(
             @PathVariable UUID id,

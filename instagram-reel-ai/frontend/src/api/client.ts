@@ -194,6 +194,12 @@ class ApiClient {
     })
   }
 
+  recaptureAction(id: string) {
+    return this.request<ManualAction>(`/manual-actions/${id}/recapture`, {
+      method: 'POST',
+    })
+  }
+
   failAction(id: string, reason: string) {
     return this.request<ManualAction>(`/manual-actions/${id}/fail`, {
       method: 'POST',

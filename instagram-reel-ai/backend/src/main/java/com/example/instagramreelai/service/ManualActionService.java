@@ -155,6 +155,12 @@ public class ManualActionService {
     }
 
     @Transactional
+    public ManualActionDto recapture(UUID id, String username) {
+        automatedCommentWorkerService.recaptureAction(id);
+        return toDto(find(id));
+    }
+
+    @Transactional
     public ManualActionDto fail(UUID id, String username, String reason) {
         AppUser claimant = findUser(username);
         Instant now = Instant.now();

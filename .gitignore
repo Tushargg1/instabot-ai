@@ -27,3 +27,6 @@ pipeline-test/*.mp3
 *.iml
 .DS_Store
 Thumbs.db
+
+workers/browser_profile/
+

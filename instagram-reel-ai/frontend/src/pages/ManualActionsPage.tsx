@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { apiClient } from '../api/client'
 import type { ManualAction } from '../types'
+import { RefreshCw } from 'lucide-react'
 
 export default function ManualActionsPage() {
   const [page, setPage] = useState(0)
@@ -33,6 +34,15 @@ export default function ManualActionsPage() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['manual-actions'] })
       setCopyNotice('🤖 Background worker dispatched! Commenting on Reel and awaiting ManyChat DM...')
+      setTimeout(() => setCopyNotice(null), 4000)
+    },
+  })
+
+  const recaptureMutation = useMutation({
+    mutationFn: (id: string) => apiClient.recaptureAction(id),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['manual-actions'] })
+      setCopyNotice('🤖 Recapture triggered! Worker will re-check Reel and creator DMs to extract link.')
       setTimeout(() => setCopyNotice(null), 4000)
     },
   })
@@ -272,6 +282,17 @@ export default function ManualActionsPage() {
                           📥 Submit Link
                         </button>
                       )}
+
+                      {/* Recapture via Worker Auto */}
+                      <button
+                        onClick={() => recaptureMutation.mutate(action.id)}
+                        disabled={recaptureMutation.isPending}
+                        className="px-3 py-1.5 text-xs font-semibold bg-gradient-to-r from-purple-600 via-indigo-600 to-blue-600 text-white rounded-lg hover:from-purple-700 hover:to-blue-700 shadow-sm inline-flex items-center gap-1.5 transition-all"
+                        title="Re-run worker: opens Reel/DMs, auto-comments, clicks ManyChat buttons and recaptures link"
+                      >
+                        <RefreshCw size={12} className={recaptureMutation.isPending ? "animate-spin" : ""} />
+                        Recapture via Worker Auto
+                      </button>
 
                       {action.status === 'COMPLETED' && action.result && (
                         <a
