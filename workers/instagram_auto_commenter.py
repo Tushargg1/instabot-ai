@@ -487,7 +487,23 @@ def scan_inbox_and_harvest_links(page, waiting_tasks: list, backend: BackendClie
                         and "facebook.com" not in u.lower()
                     ]
 
-                # 1. Click interactive ManyChat buttons in the conversation area
+                # 1. Scroll down message container to reveal any attachment or cards
+                try:
+                    page.evaluate("""() => {
+                        const divs = document.querySelectorAll("div");
+                        for (const d of divs) {
+                            if (d.scrollHeight > d.clientHeight && d.clientHeight > 200) {
+                                d.scrollTop = d.scrollHeight;
+                            }
+                        }
+                        window.scrollTo(0, document.body.scrollHeight);
+                    }""")
+                    time.sleep(1)
+                except Exception:
+                    pass
+
+                # 2. Click interactive ManyChat buttons in the conversation area
+                button_clicked = False
                 button_selectors = [
                     "div[role='main'] div[role='button']:has-text('Link')",
                     "div[role='main'] div[role='button']:has-text('PDF')",
@@ -512,28 +528,30 @@ def scan_inbox_and_harvest_links(page, waiting_tasks: list, backend: BackendClie
                 for b_sel in button_selectors:
                     try:
                         btn = page.locator(b_sel).last
-                        if btn.is_visible(timeout=1000):
+                        if btn.is_visible(timeout=800):
                             btn_text = btn.inner_text().strip()
                             log.info("🤖 Clicking ManyChat button: '%s'", btn_text)
                             btn.click()
+                            button_clicked = True
                             time.sleep(3)
                             break
                     except Exception:
                         pass
 
                 # Also click any card buttons inside the last message bubble
-                try:
-                    last_cards = page.locator("div[role='main'] div[role='row'] div[role='button'], div[role='main'] div[dir='auto'] ~ div[role='button']").all()
-                    for mb in last_cards[-2:]:
-                        if mb.is_visible(timeout=800):
-                            m_txt = mb.inner_text().strip()
-                            if m_txt and m_txt.lower() not in ("like", "reply", "react", "more"):
-                                log.info("🤖 Clicking message card button: '%s'", m_txt)
-                                mb.click()
+                if not button_clicked:
+                    try:
+                        card_btns = page.locator("div[role='main'] div[role='button'], div[role='main'] button").all()
+                        for cb in card_btns:
+                            txt = cb.inner_text().strip().lower()
+                            if txt and txt not in ("like", "reply", "react", "more", "seen", "info", "message...", "send", "call", "video"):
+                                log.info("🤖 Clicking message card button: '%s'", cb.inner_text().strip())
+                                cb.click()
+                                button_clicked = True
                                 time.sleep(3)
                                 break
-                except Exception:
-                    pass
+                    except Exception:
+                        pass
 
                 # Check if clicking opened a new tab/window
                 popup_links = []
@@ -547,10 +565,42 @@ def scan_inbox_and_harvest_links(page, waiting_tasks: list, backend: BackendClie
                         except Exception:
                             pass
 
-                # 2. Extract resource URL from messages
+                # 3. Extract resource URL from messages
                 time.sleep(2)
                 valid_links = get_current_links()
                 valid_links.extend(popup_links)
+
+                # 4. Fallback Trigger: If no link was harvested and bot prompted "Click below" or "send you the link":
+                # Meta desktop web frequently omits mobile Quick Reply buttons, but ManyChat triggers on text reply
+                if not valid_links:
+                    all_text = " ".join(page.locator("div[dir='auto']").all_inner_texts()).lower()
+                    needs_trigger = any(phrase in all_text for phrase in [
+                        "click below", "tap below", "send you the link", "just a sec", "button"
+                    ])
+                    if needs_trigger or not button_clicked:
+                        kw = matched_task.get("commentKeyword") or "link"
+                        reply_keyword = "link"
+                        log.info("💡 Bot prompted for link action. Sending '%s' in DM chat to trigger link response...", reply_keyword)
+
+                        input_box = None
+                        for inp_sel in ["div[role='textbox']", "div[contenteditable='true']", "textarea[placeholder*='Message' i]"]:
+                            loc = page.locator(inp_sel).first
+                            if loc.is_visible(timeout=1000):
+                                input_box = loc
+                                break
+
+                        if input_box:
+                            input_box.click()
+                            time.sleep(0.5)
+                            input_box.type(reply_keyword, delay=60)
+                            time.sleep(0.5)
+                            input_box.press("Enter")
+                            log.info("💬 Sent '%s' in DM. Waiting 5s for ManyChat to send link...", reply_keyword)
+                            time.sleep(5)
+
+                            # Re-extract links after trigger response
+                            valid_links = get_current_links()
+                            valid_links.extend(popup_links)
 
                 if valid_links:
                     final_url = valid_links[-1]
