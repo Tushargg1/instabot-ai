@@ -288,7 +288,9 @@ public class ResourceDetectionService {
     private void reconcileManualAction(ReelResource resource) {
         List<ManualAction> open = actionRepository
                 .findByResourceIdAndStatusInOrderByCreatedAtAsc(resource.getId(), OPEN_ACTIONS);
-        if (resource.getRequiredAction() == null) {
+
+        // If resource URL has already been harvested, cancel open actions and do not create new ones
+        if (resource.getRequiredAction() == null || (resource.getResourceUrl() != null && !resource.getResourceUrl().isBlank())) {
             open.forEach(this::cancel);
             return;
         }

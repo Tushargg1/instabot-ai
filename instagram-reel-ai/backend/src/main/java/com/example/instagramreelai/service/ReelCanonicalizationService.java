@@ -16,6 +16,25 @@ public class ReelCanonicalizationService {
     private static final Pattern INSTAGRAM_PATH = Pattern.compile("^/(?:reel|reels|p)/([A-Za-z0-9_-]+)");
 
     public Optional<CanonicalReel> canonicalize(String mediaId, String sourceUrl) {
+        String shortcode = null;
+        if (hasText(sourceUrl)) {
+            try {
+                URI uri = URI.create(sourceUrl.trim());
+                String host = Optional.ofNullable(uri.getHost()).orElse("").toLowerCase(Locale.ROOT);
+                Matcher matcher = INSTAGRAM_PATH.matcher(Optional.ofNullable(uri.getPath()).orElse(""));
+                if ((host.equals("instagram.com") || host.endsWith(".instagram.com")) && matcher.find()) {
+                    shortcode = matcher.group(1);
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        if (shortcode == null && hasText(mediaId)) {
+            shortcode = idToShortcode(mediaId);
+        }
+        if (shortcode != null) {
+            return Optional.of(new CanonicalReel("instagram:shortcode:" + shortcode,
+                    "https://www.instagram.com/reel/" + shortcode + "/"));
+        }
         if (hasText(mediaId)) {
             return Optional.of(new CanonicalReel("instagram:media:" + mediaId.trim(), sourceUrl));
         }
@@ -23,12 +42,6 @@ public class ReelCanonicalizationService {
         try {
             URI uri = URI.create(sourceUrl.trim());
             String host = Optional.ofNullable(uri.getHost()).orElse("").toLowerCase(Locale.ROOT);
-            Matcher matcher = INSTAGRAM_PATH.matcher(Optional.ofNullable(uri.getPath()).orElse(""));
-            if ((host.equals("instagram.com") || host.endsWith(".instagram.com")) && matcher.find()) {
-                String shortcode = matcher.group(1);
-                return Optional.of(new CanonicalReel("instagram:shortcode:" + shortcode,
-                        "https://www.instagram.com/reel/" + shortcode + "/"));
-            }
             String scheme = Optional.ofNullable(uri.getScheme()).orElse("").toLowerCase(Locale.ROOT);
             if ((scheme.equals("https") || scheme.equals("http")) && !host.isBlank()) {
                 URI normalized = new URI(scheme, null, host, uri.getPort(), uri.getPath(), null, null);

@@ -195,6 +195,40 @@ def normalize_reel_url(url: str) -> str:
     return re.sub(r"instagram\.com/(?:reels|reel)/", "instagram.com/p/", url)
 
 
+def ensure_reel_liked(page) -> bool:
+    """Likes the Reel if not already liked. Leaves it untouched if already liked."""
+    try:
+        # Check if already liked (red heart / 'Unlike' attribute)
+        unlike_selectors = [
+            "svg[aria-label='Unlike']",
+            "span:has(> svg[aria-label='Unlike'])",
+            "div[role='button']:has(svg[aria-label='Unlike'])",
+        ]
+        for sel in unlike_selectors:
+            loc = page.locator(sel).first
+            if loc.is_visible(timeout=800):
+                log.info("❤️ Reel is ALREADY liked (processed previously).")
+                return True
+
+        # Click Like button
+        like_selectors = [
+            "span:has(> svg[aria-label='Like'])",
+            "div[role='button']:has(svg[aria-label='Like'])",
+            "svg[aria-label='Like']",
+        ]
+        for sel in like_selectors:
+            btn = page.locator(sel).first
+            if btn.is_visible(timeout=1000):
+                log.info("❤️ Liking the Reel...")
+                btn.click()
+                time.sleep(1)
+                log.info("✅ Reel liked successfully!")
+                return True
+    except Exception as e:
+        log.debug("Like check error: %s", e)
+    return False
+
+
 def extract_creator_from_reel(page) -> str:
     """Extracts creator username from the Reel / post header if missing."""
     try:
@@ -239,7 +273,11 @@ def post_comment_on_reel(page, reel_url: str, keyword: str, creator_username: st
     ensure_following_creator(page, creator_username)
     time.sleep(1)
 
-    # Step 2: Find comment input box
+    # Step 2: Like the Reel!
+    ensure_reel_liked(page)
+    time.sleep(1)
+
+    # Step 3: Find comment input box
     comment_box = None
     selectors = [
         "textarea[aria-label*='comment' i]",
