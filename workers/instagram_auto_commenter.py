@@ -34,6 +34,14 @@ try:
 except ImportError:
     Stealth = None
 
+try:
+    from mobile_api_harvester import MobileApiHarvester
+except ImportError:
+    try:
+        from workers.mobile_api_harvester import MobileApiHarvester
+    except ImportError:
+        MobileApiHarvester = None
+
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [%(levelname)s] %(message)s",
@@ -411,6 +419,30 @@ def scan_inbox_and_harvest_links(page, waiting_tasks: list, backend: BackendClie
     if not waiting_tasks:
         return
 
+    # ==============================================================
+    # METHOD 3: Native Mobile API Harvesting (Extracts hidden XMA CTA buttons & links)
+    # ==============================================================
+    if MobileApiHarvester:
+        try:
+            cookies = page.context.cookies("https://www.instagram.com")
+            sessionid = next((c["value"] for c in cookies if c["name"] == "sessionid"), None)
+            if sessionid:
+                log.info("📱 [Method 3] Attempting instant Native Mobile API link extraction...")
+                harvester = MobileApiHarvester(sessionid)
+                harvested = harvester.harvest_waiting_tasks(waiting_tasks)
+                for task, found_url in harvested:
+                    creator_name = task.get("creatorUsername") or "creator"
+                    action_id = task.get("actionId")
+                    log.info("🎉 [Method 3 - Mobile API] Harvested resource link for @%s: %s", creator_name, found_url)
+                    backend.submit_harvested_link(action_id, found_url)
+                    if task in waiting_tasks:
+                        waiting_tasks.remove(task)
+                if not waiting_tasks:
+                    log.info("✅ All waiting DM links harvested via Mobile API!")
+                    return
+        except Exception as e:
+            log.warning("Mobile API harvesting error: %s", e)
+
     log.info("📬 Checking Instagram Direct Inbox for creator replies (%d waiting)...", len(waiting_tasks))
     page.goto("https://www.instagram.com/direct/inbox/", wait_until="domcontentloaded")
     time.sleep(3)
@@ -608,8 +640,8 @@ def scan_inbox_and_harvest_links(page, waiting_tasks: list, backend: BackendClie
                 valid_links = get_current_links()
                 valid_links.extend(popup_links)
 
-                # 4. Fallback Trigger: If no link was harvested and bot prompted "Click below" or "send you the link":
-                # Meta desktop web frequently omits mobile Quick Reply buttons, but ManyChat triggers on text reply
+                # 4. METHOD 1: Multi-Trigger Fallback Sequence (If no link was harvested and bot prompted "Click below" or "send you the link")
+                # Meta desktop web frequently omits mobile Quick Reply buttons, but ManyChat triggers on exact button title text
                 if not valid_links:
                     all_text = " ".join(page.locator("div[dir='auto']").all_inner_texts()).lower()
                     needs_trigger = any(phrase in all_text for phrase in [
@@ -617,8 +649,15 @@ def scan_inbox_and_harvest_links(page, waiting_tasks: list, backend: BackendClie
                     ])
                     if needs_trigger or not button_clicked:
                         kw = matched_task.get("commentKeyword") or "link"
-                        reply_keyword = "link"
-                        log.info("💡 Bot prompted for link action. Sending '%s' in DM chat to trigger link response...", reply_keyword)
+                        triggers_to_try = [
+                            "Click for resource",
+                            "Send me the link",
+                            "Send Link",
+                            "Get Link",
+                            "Access",
+                            kw,
+                            "Yes",
+                        ]
 
                         input_box = None
                         for inp_sel in ["div[role='textbox']", "div[contenteditable='true']", "textarea[placeholder*='Message' i]"]:
@@ -628,17 +667,25 @@ def scan_inbox_and_harvest_links(page, waiting_tasks: list, backend: BackendClie
                                 break
 
                         if input_box:
-                            input_box.click()
-                            time.sleep(0.5)
-                            input_box.type(reply_keyword, delay=60)
-                            time.sleep(0.5)
-                            input_box.press("Enter")
-                            log.info("💬 Sent '%s' in DM. Waiting 5s for ManyChat to send link...", reply_keyword)
-                            time.sleep(5)
+                            for trigger in triggers_to_try:
+                                # Avoid repeating if already present in chat messages
+                                if trigger.lower() in all_text:
+                                    continue
+                                log.info("💡 [Method 1] Sending trigger phrase '%s' in DM to fire ManyChat link response...", trigger)
+                                input_box.click()
+                                time.sleep(0.5)
+                                input_box.type(trigger, delay=40)
+                                time.sleep(0.5)
+                                input_box.press("Enter")
+                                log.info("💬 Sent '%s'. Waiting 4s for ManyChat to respond...", trigger)
+                                time.sleep(4)
 
-                            # Re-extract links after trigger response
-                            valid_links = get_current_links()
-                            valid_links.extend(popup_links)
+                                # Re-extract links after trigger response
+                                valid_links = get_current_links()
+                                valid_links.extend(popup_links)
+                                if valid_links:
+                                    log.info("✅ ManyChat responded with resource link after trigger '%s'!", trigger)
+                                    break
 
                 if valid_links:
                     final_url = valid_links[-1]
