@@ -36,15 +36,13 @@ public class MediaService {
 
     /**
      * Downloads media from the given URL to a temporary file.
-     * Supports direct CDN URLs as well as YouTube Shorts and TikTok links via yt-dlp.
+     * Supports direct CDN URLs as well as YouTube Shorts, TikTok and Instagram Reels via yt-dlp.
+     * For social video URLs (instagram/youtube/tiktok) we ONLY try yt-dlp — direct download would 403.
      */
     public Path downloadMedia(String mediaUrl) throws IOException, InterruptedException {
         if (isSocialVideoUrl(mediaUrl)) {
-            try {
-                return downloadViaYtDlp(mediaUrl);
-            } catch (Exception e) {
-                log.warn("yt-dlp download failed, falling back to direct download: {}", e.getMessage());
-            }
+            // Never attempt direct HTTP download for social platform URLs — always 403/redirect.
+            return downloadViaYtDlp(mediaUrl);
         }
         return downloadDirect(mediaUrl);
     }

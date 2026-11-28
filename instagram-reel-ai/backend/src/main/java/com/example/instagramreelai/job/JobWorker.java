@@ -26,6 +26,7 @@ import org.springframework.stereotype.Component;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 @Slf4j
@@ -52,6 +53,7 @@ public class JobWorker {
     private final KnowledgeService knowledgeService;
     private final InstagramUserProfileService userProfileService;
     private final com.example.instagramreelai.service.AutomatedCommentWorkerService automatedCommentWorkerService;
+    private final WebhookEventRepository webhookEventRepository;
 
     @Scheduled(fixedDelay = 2000)
     public void pollAndProcess() {
@@ -183,13 +185,15 @@ public class JobWorker {
                             ? encryptionService.decrypt(account.getAccessTokenEncrypted())
                             : appProperties.getInstagram().getAccessToken();
                     String errorMsg = e.getMessage() != null ? e.getMessage().toLowerCase() : "";
-                    if (errorMsg.contains("not granting access") || errorMsg.contains("login") || errorMsg.contains("empty media") || errorMsg.contains("private")) {
-                        fanOut(reel,
-                                "🔒 This Reel is from a private account or requires an Instagram login, so direct audio extraction wasn't permitted by Instagram.\n\n💡 Tip: Try sharing a Reel from a public creator, or paste a public YouTube Short / TikTok link!", accountId, accessToken);
+                    String userMsg;
+                    if (errorMsg.contains("yt-dlp") || errorMsg.contains("timed out") || errorMsg.contains("exit")) {
+                        userMsg = "⚠️ I received your Reel, but couldn't extract its audio (the content may be private, deleted, or geo-restricted).\n\n💡 Tip: Try a public YouTube Short or TikTok link, or paste the direct Reel link!";
+                    } else if (errorMsg.contains("not granting access") || errorMsg.contains("login") || errorMsg.contains("empty media") || errorMsg.contains("private")) {
+                        userMsg = "🔒 This Reel is from a private account or requires an Instagram login, so direct audio extraction wasn't permitted.\n\n💡 Tip: Try sharing a Reel from a public creator, or paste a public YouTube Short / TikTok link!";
                     } else {
-                        fanOut(reel,
-                                "⚠️ We couldn't extract the content from this Reel. It may be restricted by the creator or unavailable.\n\n💡 Tip: Open the Reel 👉 Tap Share 👉 \"Copy Link\" and paste it here, or send another public Reel!", accountId, accessToken);
+                        userMsg = "⚠️ We couldn't extract the content from this Reel. It may be restricted or unavailable.\n\n💡 Tip: Open the Reel 👉 Tap Share 👉 \"Copy Link\" and paste it here, or send another public Reel!";
                     }
+                    fanOut(reel, userMsg, accountId, accessToken);
                 }
             } catch (Exception fanOutEx) {
                 log.warn("Failed to fan out failure message: {}", fanOutEx.getMessage());
@@ -274,6 +278,8 @@ public class JobWorker {
                 request.setCompletedAt(Instant.now());
                 request.setRepliedAt(Instant.now());
                 request.setLastError(null);
+                // Persist outgoing bot reply so it appears in DM Inbox
+                persistOutgoingMessage(accountId, senderId, messageToSend);
             } else {
                 deliveredToAll = false;
                 request.setLastError("Instagram reply could not be delivered");
@@ -281,6 +287,29 @@ public class JobWorker {
             requestRepository.save(request);
         }
         return deliveredToAll;
+    }
+
+    /** Saves an outgoing bot message to instagram_webhook_events so the DM Inbox shows the full conversation. */
+    private void persistOutgoingMessage(String accountId, String recipientId, String text) {
+        try {
+            var event = new InstagramWebhookEvent();
+            event.setExternalEventId("bot_reply_" + java.util.UUID.randomUUID());
+            event.setSenderId(accountId);
+            event.setRecipientId(recipientId);
+            event.setEventType("text");
+            event.setRawPayload(objectMapper.writeValueAsString(java.util.Map.of(
+                "entry", java.util.List.of(java.util.Map.of(
+                    "messaging", java.util.List.of(java.util.Map.of(
+                        "message", java.util.Map.of("text", text)
+                    ))
+                ))
+            )));
+            event.setReceivedAt(Instant.now());
+            event.setProcessed(true);
+            webhookEventRepository.save(event);
+        } catch (Exception ex) {
+            log.warn("Failed to persist outgoing bot message: {}", ex.getMessage());
+        }
     }
 
     private String formatTeaserReply(Reel reel, InstagramUserProfile profile) {
