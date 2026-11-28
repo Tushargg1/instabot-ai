@@ -29,6 +29,11 @@ import urllib.error
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 
+try:
+    from playwright_stealth import Stealth
+except ImportError:
+    Stealth = None
+
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [%(levelname)s] %(message)s",
@@ -100,18 +105,34 @@ class BackendClient:
 
 def login_flow():
     """Opens a browser for the user to log in manually once. Saves persistent session."""
-    log.info("Opening browser for one-time Instagram login...")
+    log.info("Opening Google Chrome for one-time Instagram login...")
     log.info("Profile will be saved in: %s", PROFILE_DIR)
     PROFILE_DIR.mkdir(parents=True, exist_ok=True)
 
     with sync_playwright() as p:
-        context = p.chromium.launch_persistent_context(
-            user_data_dir=str(PROFILE_DIR),
-            headless=False,
-            viewport={"width": 1280, "height": 800},
-            args=["--disable-blink-features=AutomationControlled"]
-        )
+        browser_kwargs = {
+            "user_data_dir": str(PROFILE_DIR),
+            "headless": False,
+            "viewport": {"width": 1280, "height": 800},
+            "ignore_default_args": ["--enable-automation"],
+            "args": [
+                "--disable-blink-features=AutomationControlled",
+                "--no-sandbox",
+                "--disable-infobars",
+            ]
+        }
+        try:
+            context = p.chromium.launch_persistent_context(**browser_kwargs, channel="chrome")
+        except Exception:
+            context = p.chromium.launch_persistent_context(**browser_kwargs)
+
         page = context.new_page()
+        if Stealth:
+            try:
+                Stealth().apply_stealth_sync(page)
+            except Exception:
+                pass
+
         page.goto("https://www.instagram.com/accounts/login/")
 
         print("\n" + "="*70)
@@ -167,10 +188,18 @@ def ensure_following_creator(page, creator_username: str = None) -> bool:
         return False
 
 
+def normalize_reel_url(url: str) -> str:
+    """Normalizes /reels/ or /reel/ to /p/ view so Instagram opens standard desktop post view with comment panel open."""
+    if not url:
+        return url
+    return re.sub(r"instagram\.com/(?:reels|reel)/", "instagram.com/p/", url)
+
+
 def post_comment_on_reel(page, reel_url: str, keyword: str, creator_username: str = None) -> bool:
     """Navigates to the Reel, follows the creator first, then posts the keyword comment."""
-    log.info("Navigating to Reel: %s", reel_url)
-    page.goto(reel_url, wait_until="domcontentloaded")
+    target_url = normalize_reel_url(reel_url)
+    log.info("Navigating to Reel: %s (view: %s)", reel_url, target_url)
+    page.goto(target_url, wait_until="domcontentloaded")
     time.sleep(3)
 
     # Dismiss any 'Not Now' or notification dialogs if present
@@ -202,20 +231,28 @@ def post_comment_on_reel(page, reel_url: str, keyword: str, creator_username: st
             comment_box = loc
             break
 
-    # If not visible directly, click comment icon to open comments sheet
+    # If not visible directly, click comment icon on the Reel action bar to open comments sheet
     if not comment_box:
-        try:
-            comment_icon = page.locator("svg[aria-label*='Comment' i]").first
-            if comment_icon.is_visible(timeout=2000):
-                comment_icon.click()
-                time.sleep(2)
-                for sel in selectors:
-                    loc = page.locator(sel).first
-                    if loc.is_visible(timeout=2000):
-                        comment_box = loc
+        comment_icon_selectors = [
+            "svg[aria-label*='Comment' i]",
+            "div[role='button']:has(svg[aria-label*='Comment' i])",
+            "span:has(svg[aria-label*='Comment' i])",
+        ]
+        for c_sel in comment_icon_selectors:
+            try:
+                comment_icon = page.locator(c_sel).first
+                if comment_icon.is_visible(timeout=2000):
+                    comment_icon.click()
+                    time.sleep(2)
+                    for sel in selectors:
+                        loc = page.locator(sel).first
+                        if loc.is_visible(timeout=2000):
+                            comment_box = loc
+                            break
+                    if comment_box:
                         break
-        except Exception:
-            pass
+            except Exception:
+                pass
 
     if not comment_box:
         log.error("Could not locate comment box on Reel %s", reel_url)
@@ -348,13 +385,28 @@ def run_worker_loop(backend: BackendClient, headless: bool = False, poll_interva
     log.info("Listening for pending comment tasks from %s every %ds...", backend.base_url, poll_interval)
 
     with sync_playwright() as p:
-        context = p.chromium.launch_persistent_context(
-            user_data_dir=str(PROFILE_DIR),
-            headless=headless,
-            viewport={"width": 1280, "height": 800},
-            args=["--disable-blink-features=AutomationControlled"]
-        )
+        browser_kwargs = {
+            "user_data_dir": str(PROFILE_DIR),
+            "headless": headless,
+            "viewport": {"width": 1280, "height": 800},
+            "ignore_default_args": ["--enable-automation"],
+            "args": [
+                "--disable-blink-features=AutomationControlled",
+                "--no-sandbox",
+                "--disable-infobars",
+            ]
+        }
+        try:
+            context = p.chromium.launch_persistent_context(**browser_kwargs, channel="chrome")
+        except Exception:
+            context = p.chromium.launch_persistent_context(**browser_kwargs)
+
         page = context.pages[0] if context.pages else context.new_page()
+        if Stealth:
+            try:
+                Stealth().apply_stealth_sync(page)
+            except Exception:
+                pass
 
         # Step 1: Verify persistent Instagram session
         log.info("Verifying Instagram session...")
