@@ -195,7 +195,23 @@ def normalize_reel_url(url: str) -> str:
     return re.sub(r"instagram\.com/(?:reels|reel)/", "instagram.com/p/", url)
 
 
-def post_comment_on_reel(page, reel_url: str, keyword: str, creator_username: str = None) -> bool:
+def extract_creator_from_reel(page) -> str:
+    """Extracts creator username from the Reel / post header if missing."""
+    try:
+        header_links = page.locator("header a[role='link'], header a[href], a.x1i10hfl[href^='/']").all()
+        for link in header_links:
+            href = link.get_attribute("href") or ""
+            parts = [p for p in href.strip("/").split("/") if p]
+            if len(parts) == 1:
+                uname = parts[0]
+                if uname.lower() not in ("explore", "direct", "reels", "reel", "stories", "p"):
+                    return uname
+    except Exception:
+        pass
+    return ""
+
+
+def post_comment_on_reel(page, reel_url: str, keyword: str, creator_username: str = None) -> tuple:
     """Navigates to the Reel, follows the creator first, then posts the keyword comment."""
     target_url = normalize_reel_url(reel_url)
     log.info("Navigating to Reel: %s (view: %s)", reel_url, target_url)
@@ -211,6 +227,13 @@ def post_comment_on_reel(page, reel_url: str, keyword: str, creator_username: st
                 time.sleep(1)
         except Exception:
             pass
+
+    # Extract creator username from header if not known
+    if not creator_username:
+        detected = extract_creator_from_reel(page)
+        if detected:
+            creator_username = detected
+            log.info("🎯 Detected creator username from Reel page: @%s", creator_username)
 
     # Step 1: Follow the creator first!
     ensure_following_creator(page, creator_username)
@@ -256,7 +279,7 @@ def post_comment_on_reel(page, reel_url: str, keyword: str, creator_username: st
 
     if not comment_box:
         log.error("Could not locate comment box on Reel %s", reel_url)
-        return False
+        return (False, creator_username)
 
     # Type keyword with human jitter
     comment_box.click()
@@ -320,7 +343,7 @@ def post_comment_on_reel(page, reel_url: str, keyword: str, creator_username: st
 
     time.sleep(3)
     log.info("✅ Comment '%s' posted successfully on %s", keyword, reel_url)
-    return True
+    return (True, creator_username)
 
 
 def is_task_comment_needed(task: dict) -> bool:
@@ -378,26 +401,68 @@ def scan_inbox_and_harvest_links(page, waiting_tasks: list, backend: BackendClie
     checked = 0
     for chat in chat_rows[:10]:  # inspect top 10 active conversation threads
         try:
-            chat_text = chat.inner_text().strip().lower()
+            chat_text = chat.inner_text().strip()
+            chat_text_lower = chat_text.lower()
 
             matched_task = None
             matched_creator_key = None
+
+            # 1. Match by creator username in the chat preview text
             for c_name, t in creator_to_task.items():
-                if c_name in chat_text:
+                if c_name and c_name in chat_text_lower:
                     matched_task = t
                     matched_creator_key = c_name
                     break
 
-            # If only 1 waiting task and this is the very top thread, check it
-            if not matched_task and len(waiting_tasks) == 1 and checked == 0:
-                matched_task = waiting_tasks[0]
+            # 2. Check if thread has active incoming response (e.g. "attachment", "sent a", unread time)
+            has_incoming_activity = any(kw in chat_text_lower for kw in [
+                "sent an attachment", "sent a message", "sent a link", "sent a photo", "attachment",
+                "just now", "1m", "2m", "3m", "4m", "5m"
+            ])
+
+            # Check for visual unread blue dot
+            has_unread_dot = False
+            try:
+                if chat.locator("[aria-label*='unread' i], [aria-label*='Unread' i], span[class*='badge']").first.is_visible(timeout=300):
+                    has_unread_dot = True
+            except Exception:
+                pass
+
+            # 3. If not matched by username, match if this is the top thread OR has incoming activity
+            if not matched_task and waiting_tasks:
+                if has_incoming_activity or has_unread_dot or checked == 0:
+                    # Match with latest task that was commented on
+                    matched_task = waiting_tasks[-1]
+                    matched_creator_key = None
+                    log.info("🎯 Thread #%d ('%s') has incoming creator DM activity! Assigning to task %s",
+                             checked + 1, chat_text.replace('\n', ' ')[:60], matched_task.get("actionId"))
 
             if matched_task:
                 creator_name = matched_task.get("creatorUsername") or "creator"
                 action_id = matched_task.get("actionId")
                 log.info("💬 Checking DM thread for @%s (action: %s)...", creator_name, action_id)
                 chat.click()
-                time.sleep(2)
+                time.sleep(2.5)
+
+                # Helper to collect links from chat
+                def get_current_links():
+                    msgs = page.locator("div[dir='auto']").all_inner_texts()
+                    f_text = " ".join(msgs)
+                    found = URL_REGEX.findall(f_text)
+                    try:
+                        a_tags = page.locator("a[href]").all()
+                        for a in a_tags:
+                            h = a.get_attribute("href")
+                            if h and h.startswith("http"):
+                                found.append(h)
+                    except Exception:
+                        pass
+                    return [
+                        u for u in found
+                        if "instagram.com" not in u.lower()
+                        and "cdninstagram.com" not in u.lower()
+                        and "facebook.com" not in u.lower()
+                    ]
 
                 # 1. Click interactive ManyChat buttons if present
                 button_selectors = [
@@ -408,11 +473,18 @@ def scan_inbox_and_harvest_links(page, waiting_tasks: list, backend: BackendClie
                     "div[role='button']:has-text('Download')",
                     "div[role='button']:has-text('Send')",
                     "div[role='button']:has-text('Yes')",
+                    "div[role='button']:has-text('Get')",
+                    "div[role='button']:has-text('Tap')",
+                    "div[role='button']:has-text('View')",
+                    "div[role='button']:has-text('Certificate')",
+                    "div[role='button']:has-text('Click')",
                     "button:has-text('Link')",
                     "button:has-text('Access')",
                     "button:has-text('Download')",
                     "button:has-text('Send')",
                     "button:has-text('PDF')",
+                    "button:has-text('Get')",
+                    "button:has-text('View')",
                 ]
                 for b_sel in button_selectors:
                     try:
@@ -426,6 +498,20 @@ def scan_inbox_and_harvest_links(page, waiting_tasks: list, backend: BackendClie
                     except Exception:
                         pass
 
+                # Also click any card buttons inside the last message bubble
+                try:
+                    last_cards = page.locator("div[role='row'] div[role='button'], div[dir='auto'] ~ div[role='button']").all()
+                    for mb in last_cards[-2:]:
+                        if mb.is_visible(timeout=800):
+                            m_txt = mb.inner_text().strip()
+                            if m_txt and m_txt.lower() not in ("like", "reply", "react", "more"):
+                                log.info("🤖 Clicking message card button: '%s'", m_txt)
+                                mb.click()
+                                time.sleep(3)
+                                break
+                except Exception:
+                    pass
+
                 # Check if clicking opened a new tab/window
                 popup_links = []
                 if len(page.context.pages) > 1:
@@ -438,29 +524,10 @@ def scan_inbox_and_harvest_links(page, waiting_tasks: list, backend: BackendClie
                         except Exception:
                             pass
 
-                # 2. Extract resource URL from messages (text bubbles + a[href] tags)
-                messages = page.locator("div[dir='auto']").all_inner_texts()
-                full_text = " ".join(messages)
-                urls = URL_REGEX.findall(full_text)
-
-                # Also extract from <a> tags inside the chat view
-                try:
-                    a_locators = page.locator("a[href]").all()
-                    for a_loc in a_locators:
-                        h = a_loc.get_attribute("href")
-                        if h and h.startswith("http"):
-                            urls.append(h)
-                except Exception:
-                    pass
-
-                urls.extend(popup_links)
-
-                valid_links = [
-                    u for u in urls
-                    if "instagram.com" not in u.lower()
-                    and "cdninstagram.com" not in u.lower()
-                    and "facebook.com" not in u.lower()
-                ]
+                # 2. Extract resource URL from messages
+                time.sleep(2)
+                valid_links = get_current_links()
+                valid_links.extend(popup_links)
 
                 if valid_links:
                     final_url = valid_links[-1]
@@ -470,6 +537,9 @@ def scan_inbox_and_harvest_links(page, waiting_tasks: list, backend: BackendClie
                     backend.submit_harvested_link(action_id, final_url)
                     if matched_creator_key and matched_creator_key in creator_to_task:
                         del creator_to_task[matched_creator_key]
+                    if matched_task in waiting_tasks:
+                        waiting_tasks.remove(matched_task)
+                    return  # Successfully harvested!
 
             checked += 1
         except Exception as e:
@@ -564,8 +634,11 @@ def run_worker_loop(backend: BackendClient, headless: bool = False, poll_interva
                         log.info("="*60)
 
                         # Follow creator & post comment on Reel
-                        success = post_comment_on_reel(page, reel_url, keyword, creator)
+                        success, detected_creator = post_comment_on_reel(page, reel_url, keyword, creator)
                         if success:
+                            if detected_creator:
+                                creator = detected_creator
+                                task["creatorUsername"] = detected_creator
                             # Mark as comment posted -> status stays CLAIMED and result confirms comment posted
                             backend.report_comment_posted(action_id, keyword)
                             log.info("✅ Comment posted! Marked @%s as 'Waiting for DM'. Moving immediately to next Reel...", creator)
