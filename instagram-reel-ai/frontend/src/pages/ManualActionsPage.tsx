@@ -17,6 +17,12 @@ export default function ManualActionsPage() {
     refetchInterval: 5000,
   })
 
+  const { data: workerLive } = useQuery({
+    queryKey: ['worker-live-status'],
+    queryFn: () => apiClient.getWorkerLiveStatus(),
+    refetchInterval: 4000,
+  })
+
   const claimMutation = useMutation({
     mutationFn: (id: string) => apiClient.claimAction(id, 600),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['manual-actions'] }),
@@ -83,9 +89,17 @@ export default function ManualActionsPage() {
             <span className="text-xs bg-white/10 px-3 py-1.5 rounded-lg border border-white/15">
               Live Link Harvester: <strong className="text-emerald-300">ACTIVE</strong>
             </span>
-            <span className="text-xs bg-white/10 px-3 py-1.5 rounded-lg border border-white/15">
-              Auto-Comment Worker: <strong className="text-emerald-300">ACTIVE (15s Poll)</strong>
-            </span>
+            {workerLive?.online ? (
+              <span className="text-xs bg-emerald-500/20 px-3 py-1.5 rounded-lg border border-emerald-400/40 text-emerald-200 flex items-center gap-1.5" title="Worker is online and connected">
+                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                Comment Worker: <strong className="text-white">ACTIVE</strong> ({workerLive.status})
+              </span>
+            ) : (
+              <span className="text-xs bg-rose-500/20 px-3 py-1.5 rounded-lg border border-rose-400/40 text-rose-200 flex items-center gap-1.5" title="Worker is offline. Double-click 2_START_AUTO_COMMENTER.bat on your PC to connect.">
+                <span className="w-2 h-2 rounded-full bg-rose-400" />
+                Comment Worker: <strong className="text-rose-300">NOT RESPONDING</strong>
+              </span>
+            )}
           </div>
         </div>
       </div>

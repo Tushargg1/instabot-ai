@@ -30,6 +30,30 @@ public class AutomatedCommentWorkerService {
     private final AppProperties appProperties;
     private final EncryptionService encryptionService;
 
+    // In-memory live tracking of local/external comment workers
+    private volatile Instant lastWorkerHeartbeat = null;
+    private volatile String liveWorkerStatus = "NOT_RESPONDING";
+    private volatile String liveWorkerAccount = null;
+
+    public void updateWorkerHeartbeat(String status, String account) {
+        this.lastWorkerHeartbeat = Instant.now();
+        this.liveWorkerStatus = (status != null && !status.isBlank()) ? status : "ACTIVE";
+        if (account != null && !account.isBlank()) {
+            this.liveWorkerAccount = account;
+        }
+    }
+
+    public Map<String, Object> getWorkerLiveStatus() {
+        boolean isOnline = lastWorkerHeartbeat != null &&
+                Instant.now().isBefore(lastWorkerHeartbeat.plusSeconds(35));
+        Map<String, Object> res = new HashMap<>();
+        res.put("online", isOnline);
+        res.put("status", isOnline ? liveWorkerStatus : "NOT_RESPONDING");
+        res.put("account", liveWorkerAccount != null ? liveWorkerAccount : "Not specified");
+        res.put("lastHeartbeat", lastWorkerHeartbeat != null ? lastWorkerHeartbeat.toString() : null);
+        return res;
+    }
+
     /**
      * Periodically inspects open COMMENT actions and automatically executes or claims them.
      */

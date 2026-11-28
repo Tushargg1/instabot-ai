@@ -48,4 +48,23 @@ public class WorkerInstanceController {
         automatedCommentWorkerService.reportCommentPosted(actionId, workerName, commentText);
         return ResponseEntity.ok(Map.of("status", "COMMENT_REPORTED", "actionId", actionId));
     }
+
+    /**
+     * Heartbeat sent by local / cloud background comment worker.
+     */
+    @PostMapping("/heartbeat")
+    public ResponseEntity<?> receiveHeartbeat(@RequestBody(required = false) Map<String, String> body) {
+        String status = body != null ? body.get("status") : "ACTIVE";
+        String account = body != null ? body.get("account") : null;
+        automatedCommentWorkerService.updateWorkerHeartbeat(status, account);
+        return ResponseEntity.ok(Map.of("status", "HEARTBEAT_ACK"));
+    }
+
+    /**
+     * Live worker responsiveness status for UI badges.
+     */
+    @GetMapping("/status")
+    public ResponseEntity<Map<String, Object>> getWorkerStatus() {
+        return ResponseEntity.ok(automatedCommentWorkerService.getWorkerLiveStatus());
+    }
 }

@@ -221,6 +221,10 @@ class ApiClient {
     })
   }
 
+  getWorkerLiveStatus() {
+    return this.request<{ online: boolean; status: string; account: string; lastHeartbeat: string | null }>('/workers/status')
+  }
+
   // Submission Tokens
   createSubmissionToken(expiresInSeconds?: number, publicLabel?: string) {
     return this.request<SubmissionToken>('/public-submission-tokens', {

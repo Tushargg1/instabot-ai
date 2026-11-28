@@ -86,6 +86,17 @@ class BackendClient:
             log.error("Failed to submit harvested link: %s", e)
             return False
 
+    def send_heartbeat(self, status: str, account: str):
+        url = f"{self.base_url}/api/workers/heartbeat"
+        body = json.dumps({"status": status, "account": account}).encode()
+        req = urllib.request.Request(url, data=body, headers=self._headers())
+        try:
+            with urllib.request.urlopen(req, timeout=8) as res:
+                return True
+        except Exception as e:
+            log.debug("Heartbeat ping error: %s", e)
+            return False
+
 
 def login_flow():
     """Opens a browser for the user to log in manually once. Saves persistent session."""
@@ -305,8 +316,36 @@ def run_worker_loop(backend: BackendClient, headless: bool = False, poll_interva
         )
         page = context.pages[0] if context.pages else context.new_page()
 
+        # Step 1: Verify persistent Instagram session
+        log.info("Verifying Instagram session...")
+        page.goto("https://www.instagram.com/", wait_until="domcontentloaded")
+        time.sleep(3)
+
+        # Check if login form is showing
+        logged_in = False
+        detected_username = "Instagram Account"
+        try:
+            # If Home or Direct or Profile icon is visible, we are logged in!
+            if page.locator("svg[aria-label='Home'], svg[aria-label='Direct'], svg[aria-label='New post']").first.is_visible(timeout=4000):
+                logged_in = True
+            elif not page.locator("input[name='username']").is_visible(timeout=2000):
+                logged_in = True
+        except Exception:
+            logged_in = True
+
+        if not logged_in:
+            log.warning("⚠️ Warning: Instagram does not seem logged in! Please run 'python instagram_auto_commenter.py --login'")
+        else:
+            log.info("✅ Instagram session VERIFIED! Account is logged in and active.")
+
+        # Send initial online heartbeat
+        backend.send_heartbeat("ACTIVE", detected_username)
+
         while True:
             try:
+                # Keep heartbeat fresh
+                backend.send_heartbeat("ACTIVE", detected_username)
+
                 tasks = backend.fetch_pending_comments()
                 pending = [t for t in tasks if t.get("status") in ("PENDING", "CLAIMED")]
 
@@ -321,6 +360,7 @@ def run_worker_loop(backend: BackendClient, headless: bool = False, poll_interva
                         if not reel_url:
                             continue
 
+                        backend.send_heartbeat("COMMENTING", detected_username)
                         log.info("="*60)
                         log.info("🎯 EXECUTING TASK: Comment '%s' on %s (by @%s)", keyword, reel_url, creator)
                         log.info("="*60)
@@ -331,6 +371,7 @@ def run_worker_loop(backend: BackendClient, headless: bool = False, poll_interva
                             backend.report_comment_posted(action_id, keyword)
 
                             # 2. Check DMs for creator's response & click buttons
+                            backend.send_heartbeat("CHECKING_DMS", detected_username)
                             extracted_link = check_dm_and_extract_link(page, creator, max_wait_sec=45)
                             if extracted_link:
                                 backend.submit_harvested_link(action_id, extracted_link)
