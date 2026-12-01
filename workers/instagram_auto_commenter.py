@@ -50,7 +50,29 @@ logging.basicConfig(
 log = logging.getLogger("InstaWorker")
 
 PROFILE_DIR = Path(__file__).resolve().parent / "browser_profile"
+CREATORS_CACHE_FILE = Path(__file__).resolve().parent / "action_creators.json"
 URL_REGEX = re.compile(r"(?i)\b(?:https?://|www\.)[^\s<>{}\[\]\"']+")
+SENT_TRIGGERS_BY_ACTION = {}
+
+
+def load_action_creators() -> dict:
+    try:
+        if CREATORS_CACHE_FILE.exists():
+            return json.loads(CREATORS_CACHE_FILE.read_text(encoding="utf-8"))
+    except Exception:
+        pass
+    return {}
+
+
+def save_action_creator(action_id: str, creator_username: str):
+    if not action_id or not creator_username:
+        return
+    try:
+        cache = load_action_creators()
+        cache[str(action_id)] = creator_username.strip().lstrip("@")
+        CREATORS_CACHE_FILE.write_text(json.dumps(cache, indent=2), encoding="utf-8")
+    except Exception as e:
+        log.debug("Failed to save creator cache: %s", e)
 
 
 class BackendClient:
@@ -410,7 +432,7 @@ def is_task_comment_needed(task: dict) -> bool:
     return False
 
 
-def scan_inbox_and_harvest_links(page, waiting_tasks: list, backend: BackendClient):
+def scan_inbox_and_harvest_links(page, waiting_tasks: list, backend: BackendClient, mobile_harvester=None):
     """
     Non-blocking Instagram Direct Inbox scanner:
     Checks recent inbox threads for creators we commented on,
@@ -428,8 +450,11 @@ def scan_inbox_and_harvest_links(page, waiting_tasks: list, backend: BackendClie
             sessionid = next((c["value"] for c in cookies if c["name"] == "sessionid"), None)
             if sessionid:
                 log.info("📱 [Method 3] Attempting instant Native Mobile API link extraction...")
-                harvester = MobileApiHarvester(sessionid)
-                harvested = harvester.harvest_waiting_tasks(waiting_tasks)
+                if mobile_harvester is None:
+                    mobile_harvester = MobileApiHarvester(sessionid)
+                else:
+                    mobile_harvester.update_session(sessionid)
+                harvested = mobile_harvester.harvest_waiting_tasks(waiting_tasks)
                 for task, found_url in harvested:
                     creator_name = task.get("creatorUsername") or "creator"
                     action_id = task.get("actionId")
@@ -512,11 +537,12 @@ def scan_inbox_and_harvest_links(page, waiting_tasks: list, backend: BackendClie
             except Exception:
                 pass
 
-            # 3. If not matched by username, match if this is the top thread OR has incoming activity
+            # 3. If not matched by username, match ONLY if this thread has active incoming DM activity or unread dot
+            # (never blindly match an idle/old thread when creatorUsername is unknown)
             if not matched_task and waiting_tasks:
-                if has_incoming_activity or has_unread_dot or checked == 0:
-                    # Match with latest task that was commented on
-                    matched_task = waiting_tasks[-1]
+                unmatched_without_creator = [t for t in waiting_tasks if not (t.get("creatorUsername") or "").strip()]
+                if (has_incoming_activity or has_unread_dot) and len(unmatched_without_creator) == 1:
+                    matched_task = unmatched_without_creator[0]
                     matched_creator_key = None
                     log.info("🎯 Thread #%d ('%s') has incoming creator DM activity! Assigning to task %s",
                              checked + 1, chat_text.replace('\n', ' ')[:60], matched_task.get("actionId"))
@@ -667,9 +693,11 @@ def scan_inbox_and_harvest_links(page, waiting_tasks: list, backend: BackendClie
                                 break
 
                         if input_box:
+                            sent_set = SENT_TRIGGERS_BY_ACTION.setdefault(str(action_id), set())
+                            sent_count = 0
                             for trigger in triggers_to_try:
-                                # Avoid repeating if already present in chat messages
-                                if trigger.lower() in all_text:
+                                trig_low = trigger.strip().lower()
+                                if trig_low in sent_set:
                                     continue
                                 log.info("💡 [Method 1] Sending trigger phrase '%s' in DM to fire ManyChat link response...", trigger)
                                 input_box.click()
@@ -677,6 +705,8 @@ def scan_inbox_and_harvest_links(page, waiting_tasks: list, backend: BackendClie
                                 input_box.type(trigger, delay=40)
                                 time.sleep(0.5)
                                 input_box.press("Enter")
+                                sent_set.add(trig_low)
+                                sent_count += 1
                                 log.info("💬 Sent '%s'. Waiting 4s for ManyChat to respond...", trigger)
                                 time.sleep(4)
 
@@ -685,6 +715,9 @@ def scan_inbox_and_harvest_links(page, waiting_tasks: list, backend: BackendClie
                                 valid_links.extend(popup_links)
                                 if valid_links:
                                     log.info("✅ ManyChat responded with resource link after trigger '%s'!", trigger)
+                                    break
+                                if sent_count >= 3:
+                                    # Avoid spamming all 7 triggers in a single pass
                                     break
 
                 if valid_links:
@@ -763,12 +796,28 @@ def run_worker_loop(backend: BackendClient, headless: bool = False, poll_interva
         backend.send_heartbeat("ACTIVE", detected_username)
 
         last_inbox_check = 0
+        mobile_harvester = None
+        if MobileApiHarvester:
+            try:
+                cookies = page.context.cookies("https://www.instagram.com")
+                sessionid = next((c["value"] for c in cookies if c["name"] == "sessionid"), None)
+                if sessionid:
+                    mobile_harvester = MobileApiHarvester(sessionid)
+            except Exception:
+                pass
 
         while True:
             try:
                 backend.send_heartbeat("ACTIVE", detected_username)
 
                 all_tasks = backend.fetch_pending_comments()
+                # Merge locally cached creator usernames so they persist across polls
+                cached_creators = load_action_creators()
+                for t in all_tasks:
+                    aid = str(t.get("actionId") or "")
+                    if not (t.get("creatorUsername") or "").strip() and aid in cached_creators:
+                        t["creatorUsername"] = cached_creators[aid]
+
                 need_comment = [t for t in all_tasks if is_task_comment_needed(t)]
                 waiting_for_dm = [t for t in all_tasks if t.get("status") == "CLAIMED" and not is_task_comment_needed(t)]
 
@@ -797,6 +846,7 @@ def run_worker_loop(backend: BackendClient, headless: bool = False, poll_interva
                             if detected_creator:
                                 creator = detected_creator
                                 task["creatorUsername"] = detected_creator
+                                save_action_creator(action_id, detected_creator)
                             # Mark as comment posted -> status stays CLAIMED and result confirms comment posted
                             backend.report_comment_posted(action_id, keyword)
                             log.info("✅ Comment posted! Marked @%s as 'Waiting for DM'. Moving immediately to next Reel...", creator)
@@ -814,7 +864,7 @@ def run_worker_loop(backend: BackendClient, headless: bool = False, poll_interva
                 now = time.time()
                 if waiting_for_dm and (now - last_inbox_check > 25):
                     backend.send_heartbeat("CHECKING_DMS", detected_username)
-                    scan_inbox_and_harvest_links(page, waiting_for_dm, backend)
+                    scan_inbox_and_harvest_links(page, waiting_for_dm, backend, mobile_harvester=mobile_harvester)
                     last_inbox_check = now
                 else:
                     if waiting_for_dm:
