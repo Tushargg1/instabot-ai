@@ -41,10 +41,15 @@ public class MediaService {
      */
     public Path downloadMedia(String mediaUrl) throws IOException, InterruptedException {
         if (isSocialVideoUrl(mediaUrl)) {
-            // Never attempt direct HTTP download for social platform URLs — always 403/redirect.
+            // Never attempt direct HTTP download for social platform page URLs — always 403/redirect.
             return downloadViaYtDlp(mediaUrl);
         }
-        return downloadDirect(mediaUrl);
+        try {
+            return downloadDirect(mediaUrl);
+        } catch (IOException directEx) {
+            log.warn("Direct download failed ({}); falling back to yt-dlp", directEx.getMessage());
+            return downloadViaYtDlp(mediaUrl);
+        }
     }
 
     private Path downloadViaYtDlp(String url) throws IOException, InterruptedException {
@@ -61,15 +66,18 @@ public class MediaService {
                 "-o", outputFile.toString(),
                 "--max-filesize", "25M",
                 "--no-playlist",
+                "--retries", "2",
+                "--socket-timeout", "15",
+                "--user-agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
                 url
         );
         pb.redirectErrorStream(true);
         Process process = pb.start();
-        boolean finished = process.waitFor(45, TimeUnit.SECONDS);
+        boolean finished = process.waitFor(60, TimeUnit.SECONDS);
         if (!finished) {
             process.destroyForcibly();
             Files.deleteIfExists(outputFile);
-            throw new IOException("yt-dlp audio download timed out after 45 seconds");
+            throw new IOException("yt-dlp audio download timed out after 60 seconds");
         }
         if (process.exitValue() != 0 || !Files.exists(outputFile) || Files.size(outputFile) == 0) {
             String processOutput = new String(process.getInputStream().readAllBytes());
@@ -82,10 +90,24 @@ public class MediaService {
 
     private boolean isSocialVideoUrl(String url) {
         if (url == null) return false;
-        String lower = url.toLowerCase();
-        return lower.contains("youtube.com") || lower.contains("youtu.be")
-                || lower.contains("tiktok.com")
-                || lower.contains("instagram.com");
+        try {
+            String host = URI.create(url).getHost();
+            if (host == null) return false;
+            String h = host.toLowerCase();
+            // Direct CDN media URLs (cdninstagram.com, lookaside.fbsbx.com, fbcdn.net) are downloadable directly
+            if (h.contains("cdninstagram.com") || h.contains("fbsbx.com") || h.contains("fbcdn.net")) {
+                return false;
+            }
+            return h.equals("instagram.com") || h.endsWith(".instagram.com")
+                    || h.equals("youtube.com") || h.endsWith(".youtube.com") || h.equals("youtu.be")
+                    || h.equals("tiktok.com") || h.endsWith(".tiktok.com");
+        } catch (Exception e) {
+            String lower = url.toLowerCase();
+            return (lower.contains("youtube.com") || lower.contains("youtu.be")
+                    || lower.contains("tiktok.com")
+                    || lower.contains("instagram.com"))
+                    && !lower.contains("cdninstagram.com");
+        }
     }
 
     private Path downloadDirect(String mediaUrl) throws IOException, InterruptedException {

@@ -173,30 +173,33 @@ public class JobWorker {
 
         } catch (Exception e) {
             log.error("Job {} failed", job.getId(), e);
+            boolean willRetry = job.getAttempts() < job.getMaxAttempts();
             jobService.markFailed(job.getId(), workerId, JobStatus.FAILED,
                     "PROCESSING_ERROR", e.getMessage(), true);
-            try {
-                Reel reel = reelRepository.findByIdWithRelations(job.getReel().getId()).orElse(null);
-                if (reel != null) {
-                    InstagramAccount account = reel.getInstagramAccount();
-                    String accountId = account != null ? account.getInstagramAccountId()
-                            : appProperties.getInstagram().getAccountId();
-                    String accessToken = account != null && account.getAccessTokenEncrypted() != null
-                            ? encryptionService.decrypt(account.getAccessTokenEncrypted())
-                            : appProperties.getInstagram().getAccessToken();
-                    String errorMsg = e.getMessage() != null ? e.getMessage().toLowerCase() : "";
-                    String userMsg;
-                    if (errorMsg.contains("yt-dlp") || errorMsg.contains("timed out") || errorMsg.contains("exit")) {
-                        userMsg = "⚠️ I received your Reel, but couldn't extract its audio (the content may be private, deleted, or geo-restricted).\n\n💡 Tip: Try a public YouTube Short or TikTok link, or paste the direct Reel link!";
-                    } else if (errorMsg.contains("not granting access") || errorMsg.contains("login") || errorMsg.contains("empty media") || errorMsg.contains("private")) {
-                        userMsg = "🔒 This Reel is from a private account or requires an Instagram login, so direct audio extraction wasn't permitted.\n\n💡 Tip: Try sharing a Reel from a public creator, or paste a public YouTube Short / TikTok link!";
-                    } else {
-                        userMsg = "⚠️ We couldn't extract the content from this Reel. It may be restricted or unavailable.\n\n💡 Tip: Open the Reel 👉 Tap Share 👉 \"Copy Link\" and paste it here, or send another public Reel!";
+            if (!willRetry) {
+                try {
+                    Reel reel = reelRepository.findByIdWithRelations(job.getReel().getId()).orElse(null);
+                    if (reel != null) {
+                        InstagramAccount account = reel.getInstagramAccount();
+                        String accountId = account != null ? account.getInstagramAccountId()
+                                : appProperties.getInstagram().getAccountId();
+                        String accessToken = account != null && account.getAccessTokenEncrypted() != null
+                                ? encryptionService.decrypt(account.getAccessTokenEncrypted())
+                                : appProperties.getInstagram().getAccessToken();
+                        String errorMsg = e.getMessage() != null ? e.getMessage().toLowerCase() : "";
+                        String userMsg;
+                        if (errorMsg.contains("yt-dlp") || errorMsg.contains("timed out") || errorMsg.contains("exit")) {
+                            userMsg = "⚠️ I received your Reel, but couldn't extract its audio (the content may be private, deleted, or geo-restricted).\n\n💡 Tip: Try a public YouTube Short or TikTok link, or paste the direct Reel link!";
+                        } else if (errorMsg.contains("not granting access") || errorMsg.contains("login") || errorMsg.contains("empty media") || errorMsg.contains("private")) {
+                            userMsg = "🔒 This Reel is from a private account or requires an Instagram login, so direct audio extraction wasn't permitted.\n\n💡 Tip: Try sharing a Reel from a public creator, or paste a public YouTube Short / TikTok link!";
+                        } else {
+                            userMsg = "⚠️ We couldn't extract the content from this Reel. It may be restricted or unavailable.\n\n💡 Tip: Open the Reel 👉 Tap Share 👉 \"Copy Link\" and paste it here, or send another public Reel!";
+                        }
+                        fanOut(reel, userMsg, accountId, accessToken);
                     }
-                    fanOut(reel, userMsg, accountId, accessToken);
+                } catch (Exception fanOutEx) {
+                    log.warn("Failed to fan out failure message: {}", fanOutEx.getMessage());
                 }
-            } catch (Exception fanOutEx) {
-                log.warn("Failed to fan out failure message: {}", fanOutEx.getMessage());
             }
         } finally {
             mediaService.cleanup(mediaFile, audioFile);
