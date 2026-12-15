@@ -2,6 +2,7 @@ package com.example.instagramreelai.controller;
 
 import com.example.instagramreelai.dto.WorkerInstanceResponse;
 import com.example.instagramreelai.service.AutomatedCommentWorkerService;
+import com.example.instagramreelai.service.CloudWorkerSupervisor;
 import com.example.instagramreelai.service.WorkerRegistryService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
@@ -17,6 +18,7 @@ import java.util.UUID;
 public class WorkerInstanceController {
     private final WorkerRegistryService workerRegistryService;
     private final AutomatedCommentWorkerService automatedCommentWorkerService;
+    private final CloudWorkerSupervisor cloudWorkerSupervisor;
 
     @GetMapping("/active")
     public ResponseEntity<List<WorkerInstanceResponse>> active() {
@@ -88,5 +90,16 @@ public class WorkerInstanceController {
         }
         automatedCommentWorkerService.saveWorkerSessionId(sid);
         return ResponseEntity.ok(Map.of("status", "SESSION_SAVED"));
+    }
+
+    /**
+     * Returns recent stdout/stderr logs and alive state for the embedded cloud worker.
+     */
+    @GetMapping("/logs")
+    public ResponseEntity<Map<String, Object>> getWorkerLogs() {
+        return ResponseEntity.ok(Map.of(
+                "processAlive", cloudWorkerSupervisor.isWorkerAlive(),
+                "logs", cloudWorkerSupervisor.getRecentLogs()
+        ));
     }
 }

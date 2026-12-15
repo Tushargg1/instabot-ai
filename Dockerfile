@@ -20,4 +20,4 @@ RUN mkdir -p /tmp/instagram-reel-ai
 ENV WORKER_CREATORS_FILE=/tmp/action_creators.json
 ENV WORKER_DEVICE_FILE=/tmp/ig_worker_device.json
 EXPOSE 8080
-ENTRYPOINT ["sh", "-c", "(until curl -sf http://127.0.0.1:${PORT:-8080}/api/health >/dev/null 2>&1; do sleep 5; done; while true; do /opt/worker-venv/bin/python /app/workers/cloud_comment_worker.py --server http://127.0.0.1:${PORT:-8080} --interval 20; sleep 10; done) & exec java -jar app.jar"]
+ENTRYPOINT ["java", "-jar", "app.jar"]

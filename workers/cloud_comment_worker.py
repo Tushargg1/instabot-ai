@@ -61,9 +61,10 @@ def save_action_creator(action_id: str, creator_username: str):
 
 
 class BackendClient:
-    def __init__(self, base_url: str, token: str):
+    def __init__(self, base_url: str, token: str, refresh_fn=None):
         self.base_url = base_url.rstrip("/")
         self.token = token
+        self._refresh_fn = refresh_fn
 
     def _headers(self):
         return {
@@ -72,11 +73,23 @@ class BackendClient:
             "User-Agent": "InstaCloudWorker/2.0",
         }
 
+    def _urlopen(self, url: str, data: bytes = None, timeout: int = 15):
+        req = urllib.request.Request(url, data=data, headers=self._headers())
+        try:
+            return urllib.request.urlopen(req, timeout=timeout)
+        except urllib.error.HTTPError as e:
+            if e.code == 401 and self._refresh_fn:
+                new_token = self._refresh_fn()
+                if new_token and new_token != self.token:
+                    self.token = new_token
+                    retry_req = urllib.request.Request(url, data=data, headers=self._headers())
+                    return urllib.request.urlopen(retry_req, timeout=timeout)
+            raise
+
     def fetch_pending_comments(self) -> list:
         url = f"{self.base_url}/api/workers/tasks/pending-comments"
-        req = urllib.request.Request(url, headers=self._headers())
         try:
-            with urllib.request.urlopen(req, timeout=15) as res:
+            with self._urlopen(url, timeout=15) as res:
                 return json.loads(res.read().decode())
         except Exception as e:
             log.warning("Backend task fetch warning: %s", e)
@@ -84,9 +97,8 @@ class BackendClient:
 
     def fetch_worker_session_id(self) -> str:
         url = f"{self.base_url}/api/workers/session"
-        req = urllib.request.Request(url, headers=self._headers())
         try:
-            with urllib.request.urlopen(req, timeout=10) as res:
+            with self._urlopen(url, timeout=10) as res:
                 data = json.loads(res.read().decode())
                 return (data.get("sessionId") or "").strip()
         except Exception:
@@ -95,9 +107,8 @@ class BackendClient:
     def report_comment_posted(self, action_id: str, keyword: str) -> bool:
         url = f"{self.base_url}/api/workers/tasks/{action_id}/report-comment"
         body = json.dumps({"workerName": "cloud-mobile-worker", "commentText": keyword}).encode()
-        req = urllib.request.Request(url, data=body, headers=self._headers())
         try:
-            with urllib.request.urlopen(req, timeout=15) as res:
+            with self._urlopen(url, data=body, timeout=15) as res:
                 log.info("Reported comment posted for action %s", action_id)
                 return True
         except Exception as e:
@@ -107,9 +118,8 @@ class BackendClient:
     def submit_harvested_link(self, action_id: str, link: str) -> bool:
         url = f"{self.base_url}/api/manual-actions/{action_id}/save-link"
         body = json.dumps({"link": link}).encode()
-        req = urllib.request.Request(url, data=body, headers=self._headers())
         try:
-            with urllib.request.urlopen(req, timeout=15) as res:
+            with self._urlopen(url, data=body, timeout=15) as res:
                 log.info("🎉 Harvested link submitted to backend: %s", link)
                 return True
         except Exception as e:
@@ -119,9 +129,8 @@ class BackendClient:
     def send_heartbeat(self, status: str, account: str):
         url = f"{self.base_url}/api/workers/heartbeat"
         body = json.dumps({"status": status, "account": account}).encode()
-        req = urllib.request.Request(url, data=body, headers=self._headers())
         try:
-            with urllib.request.urlopen(req, timeout=8) as res:
+            with self._urlopen(url, data=body, timeout=8) as res:
                 return True
         except Exception:
             return False
@@ -243,8 +252,13 @@ def login_backend_token(server_url: str, token: str) -> str:
 
 
 def run_worker(server_url: str, token: str, poll_interval: int = 20, run_once: bool = False):
-    token = login_backend_token(server_url, token)
-    backend = BackendClient(server_url, token)
+    initial_token = token
+    token = login_backend_token(server_url, initial_token)
+    backend = BackendClient(
+        server_url,
+        token,
+        refresh_fn=(lambda: login_backend_token(server_url, initial_token)) if initial_token == "admin_token_jwt" else None,
+    )
 
     cl = None
     harvester = None
@@ -279,6 +293,17 @@ def run_worker(server_url: str, token: str, poll_interval: int = 20, run_once: b
                 aid = str(t.get("actionId") or "")
                 if not (t.get("creatorUsername") or "").strip() and aid in cached_creators:
                     t["creatorUsername"] = cached_creators[aid]
+                # Backfill missing creator username for legacy CLAIMED tasks via Mobile API
+                if not (t.get("creatorUsername") or "").strip() and t.get("reelUrl") and t.get("status") == "CLAIMED":
+                    try:
+                        mpk = cl.media_pk_from_url(t["reelUrl"])
+                        minfo = cl.media_info(mpk)
+                        if minfo and minfo.user and minfo.user.username:
+                            t["creatorUsername"] = minfo.user.username
+                            save_action_creator(aid, minfo.user.username)
+                            log.info("🔍 Backfilled creator @%s for action %s", minfo.user.username, aid)
+                    except Exception as e:
+                        log.debug("Creator backfill skipped for %s: %s", aid, e)
 
             need_comment = [t for t in all_tasks if is_task_comment_needed(t)]
             waiting_for_dm = [t for t in all_tasks if t.get("status") == "CLAIMED" and not is_task_comment_needed(t)]

@@ -124,12 +124,12 @@ class MobileApiHarvester:
                     if action_url and action_url.startswith("http"):
                         found_links.append(action_url)
 
-        # Filter out internal Instagram/Facebook URLs
+        # Filter out internal Instagram/Facebook URLs and strip trailing punctuation
         clean_links = []
         for u in found_links:
-            u_clean = u.strip()
+            u_clean = u.strip().rstrip(".,;:!?)\"'")
             low = u_clean.lower()
-            if not any(ig in low for ig in ["instagram.com", "cdninstagram.com", "facebook.com", "fb.me", "threads.net"]):
+            if u_clean and not any(ig in low for ig in ["instagram.com", "cdninstagram.com", "facebook.com", "fb.me", "threads.net"]):
                 clean_links.append(u_clean)
 
         return clean_links
