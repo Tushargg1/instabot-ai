@@ -40,8 +40,12 @@ public class CloudWorkerSupervisor {
 
     @EventListener(ApplicationReadyEvent.class)
     public void onApplicationReady() {
-        if (!Files.exists(Path.of(VENV_PYTHON)) || !Files.exists(Path.of(WORKER_SCRIPT))) {
-            log.info("[CloudWorkerSupervisor] Embedded cloud worker binary not present (local dev mode); skipping auto-launch.");
+        boolean hasPython = Files.exists(Path.of(VENV_PYTHON));
+        boolean hasScript = Files.exists(Path.of(WORKER_SCRIPT));
+        if (!hasPython || !hasScript) {
+            String msg = "[CloudWorkerSupervisor] Skipping auto-launch (hasPython=" + hasPython + ", hasScript=" + hasScript + ")";
+            log.info(msg);
+            recentLogs.addLast(msg);
             return;
         }
         enabled = true;
