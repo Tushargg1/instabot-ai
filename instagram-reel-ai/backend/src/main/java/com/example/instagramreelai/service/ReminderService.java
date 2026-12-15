@@ -569,14 +569,11 @@ public class ReminderService {
     }
 
     private String resolvePortalUrl() {
-        String origins = appProperties.getCors().getAllowedOrigins();
-        if (origins != null && !origins.isBlank()) {
-            String first = origins.split(",")[0].trim();
-            if (!first.isBlank() && !first.contains("localhost")) {
-                return first.replaceAll("/+$", "") + "/portal";
-            }
+        String envUrl = System.getenv("PUBLIC_PORTAL_URL");
+        if (envUrl != null && !envUrl.isBlank()) {
+            return envUrl.trim().replaceAll("/+$", "");
         }
-        return "https://instabot-dashboard.vercel.app/portal";
+        return "https://public-portal-ecru.vercel.app";
     }
 
     public record OpportunityDetection(boolean actionable, String title, Instant deadlineAt, Instant suggestedRemindAt) {}

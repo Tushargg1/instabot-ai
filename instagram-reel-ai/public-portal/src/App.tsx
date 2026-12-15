@@ -1,0 +1,810 @@
+import { useEffect, useMemo, useState } from 'react'
+import {
+  Bell,
+  BookmarkCheck,
+  Calendar,
+  CheckCircle2,
+  Clock,
+  ExternalLink,
+  Instagram,
+  KeyRound,
+  LogOut,
+  Plus,
+  RefreshCw,
+  Search,
+  Send,
+  Sparkles,
+  Trash2,
+} from 'lucide-react'
+
+const PORTAL_TOKEN_KEY = 'portal_token'
+
+interface PortalUser {
+  igsid: string
+  username: string
+  displayName: string
+  profilePicUrl: string
+  totalReels: number
+  pendingReminders: number
+  sentReminders: number
+}
+
+interface PortalReel {
+  reelId: string
+  sourceUrl: string
+  platform: string
+  creatorUsername?: string
+  processingStatus: string
+  requestedAt: string
+  replyStatus: string
+  title: string
+  summary?: string | null
+  keyPoints: string[]
+  actionItems: string[]
+  tools: string[]
+  topics: string[]
+  resourceUrl?: string | null
+  resourceStatus?: string | null
+  knowledgeItems: Array<{
+    id: string
+    category: string
+    title: string
+    summary: string
+    keyData: string
+  }>
+}
+
+interface PortalReminder {
+  id: string
+  reelId?: string | null
+  reelTitle?: string | null
+  title: string
+  description?: string | null
+  actionUrl?: string | null
+  deadlineAt?: string | null
+  remindAt: string
+  status: 'PENDING' | 'SENT' | 'COMPLETED' | 'CANCELLED' | 'FAILED'
+  source: string
+  sentAt?: string | null
+  lastError?: string | null
+  createdAt: string
+}
+
+async function portalFetch<T>(path: string, options: RequestInit = {}, token?: string | null): Promise<T> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...((options.headers as Record<string, string>) || {}),
+  }
+  if (token) headers.Authorization = `Bearer ${token}`
+
+  const res = await fetch(`/api${path}`, { ...options, headers })
+  if (!res.ok) {
+    let msg = `Request failed (${res.status})`
+    try {
+      const data = await res.json() as { error?: string; message?: string }
+      msg = data.error || data.message || msg
+    } catch { /* ignore */ }
+    throw new Error(msg)
+  }
+  if (res.status === 204) return undefined as T
+  return res.json() as Promise<T>
+}
+
+function toLocalDateTimeInput(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+
+export default function App() {
+  const [token, setToken] = useState<string | null>(() => localStorage.getItem(PORTAL_TOKEN_KEY))
+
+  // Auth flow states
+  const [step, setStep] = useState<'username' | 'otp'>('username')
+  const [igUsername, setIgUsername] = useState('')
+  const [otpCode, setOtpCode] = useState('')
+  const [authMessage, setAuthMessage] = useState('')
+  const [authError, setAuthError] = useState('')
+  const [authLoading, setAuthLoading] = useState(false)
+
+  // Dashboard states
+  const [user, setUser] = useState<PortalUser | null>(null)
+  const [reels, setReels] = useState<PortalReel[]>([])
+  const [reminders, setReminders] = useState<PortalReminder[]>([])
+  const [loadingData, setLoadingData] = useState(false)
+  const [dataError, setDataError] = useState('')
+  const [activeTab, setActiveTab] = useState<'reels' | 'reminders'>('reels')
+  const [searchQuery, setSearchQuery] = useState('')
+
+  // Create Reminder form states
+  const [showNewReminder, setShowNewReminder] = useState(false)
+  const [remTitle, setRemTitle] = useState('')
+  const [remDesc, setRemDesc] = useState('')
+  const [remUrl, setRemUrl] = useState('')
+  const [remReelId, setRemReelId] = useState<string>('')
+  const [remDeadline, setRemDeadline] = useState('')
+  const [remRemindAt, setRemRemindAt] = useState(() => toLocalDateTimeInput(new Date(Date.now() + 3600_000)))
+  const [savingReminder, setSavingReminder] = useState(false)
+  const [remFeedback, setRemFeedback] = useState('')
+
+  const loadPortalData = async (activeToken: string) => {
+    setLoadingData(true)
+    setDataError('')
+    try {
+      const [meData, reelsData, remindersData] = await Promise.all([
+        portalFetch<PortalUser>('/portal/me', {}, activeToken),
+        portalFetch<PortalReel[]>('/portal/reels', {}, activeToken),
+        portalFetch<PortalReminder[]>('/portal/reminders', {}, activeToken),
+      ])
+      setUser(meData)
+      setReels(reelsData)
+      setReminders(remindersData)
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Session expired'
+      if (msg.includes('401') || msg.includes('403') || msg.toLowerCase().includes('unauthorized')) {
+        localStorage.removeItem(PORTAL_TOKEN_KEY)
+        setToken(null)
+      }
+      setDataError(msg)
+    } finally {
+      setLoadingData(false)
+    }
+  }
+
+  useEffect(() => {
+    if (token) {
+      loadPortalData(token)
+    }
+  }, [token])
+
+  const handleRequestOtp = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setAuthError('')
+    setAuthMessage('')
+    setAuthLoading(true)
+    try {
+      const res = await portalFetch<{ message: string; username: string }>('/public/portal-auth/request-otp', {
+        method: 'POST',
+        body: JSON.stringify({ username: igUsername }),
+      })
+      setIgUsername(res.username)
+      setAuthMessage(res.message)
+      setStep('otp')
+    } catch (err: unknown) {
+      setAuthError(err instanceof Error ? err.message : 'Could not send verification code')
+    } finally {
+      setAuthLoading(false)
+    }
+  }
+
+  const handleVerifyOtp = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setAuthError('')
+    setAuthLoading(true)
+    try {
+      const res = await portalFetch<{ token: string }>('/public/portal-auth/verify-otp', {
+        method: 'POST',
+        body: JSON.stringify({ username: igUsername, code: otpCode }),
+      })
+      localStorage.setItem(PORTAL_TOKEN_KEY, res.token)
+      setToken(res.token)
+      setOtpCode('')
+    } catch (err: unknown) {
+      setAuthError(err instanceof Error ? err.message : 'Invalid verification code')
+    } finally {
+      setAuthLoading(false)
+    }
+  }
+
+  const handleLogout = () => {
+    localStorage.removeItem(PORTAL_TOKEN_KEY)
+    setToken(null)
+    setUser(null)
+    setReels([])
+    setReminders([])
+    setStep('username')
+    setAuthMessage('')
+    setAuthError('')
+  }
+
+  const openReminderForReel = (reel: PortalReel) => {
+    setRemReelId(reel.reelId)
+    setRemTitle(reel.title && reel.title !== 'Processing Reel...' ? `Action: ${reel.title}` : 'Follow up on Reel')
+    setRemDesc(reel.actionItems?.[0] || reel.summary || '')
+    setRemUrl(reel.resourceUrl || reel.sourceUrl || '')
+    setRemDeadline('')
+    setRemRemindAt(toLocalDateTimeInput(new Date(Date.now() + 3600_000 * 3)))
+    setShowNewReminder(true)
+    setActiveTab('reminders')
+  }
+
+  const applyQuickTime = (hoursAhead: number) => {
+    setRemRemindAt(toLocalDateTimeInput(new Date(Date.now() + hoursAhead * 3600_000)))
+  }
+
+  const handleCreateReminder = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!token) return
+    setSavingReminder(true)
+    setRemFeedback('')
+    try {
+      await portalFetch('/portal/reminders', {
+        method: 'POST',
+        body: JSON.stringify({
+          reelId: remReelId || null,
+          title: remTitle,
+          description: remDesc || null,
+          actionUrl: remUrl || null,
+          deadlineAt: remDeadline ? new Date(remDeadline).toISOString() : null,
+          remindAt: new Date(remRemindAt).toISOString(),
+        }),
+      }, token)
+      setShowNewReminder(false)
+      setRemTitle('')
+      setRemDesc('')
+      setRemUrl('')
+      setRemReelId('')
+      setRemDeadline('')
+      setRemFeedback('Reminder scheduled! You will receive a DM on Instagram at the selected time.')
+      await loadPortalData(token)
+    } catch (err: unknown) {
+      setDataError(err instanceof Error ? err.message : 'Failed to create reminder')
+    } finally {
+      setSavingReminder(false)
+    }
+  }
+
+  const handleToggleReminderDone = async (r: PortalReminder) => {
+    if (!token) return
+    const nextStatus = r.status === 'COMPLETED' ? 'PENDING' : 'COMPLETED'
+    await portalFetch(`/portal/reminders/${r.id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status: nextStatus }),
+    }, token)
+    await loadPortalData(token)
+  }
+
+  const handleDeleteReminder = async (id: string) => {
+    if (!token) return
+    await portalFetch(`/portal/reminders/${id}`, { method: 'DELETE' }, token)
+    await loadPortalData(token)
+  }
+
+  const filteredReels = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase()
+    if (!q) return reels
+    return reels.filter(r =>
+      (r.title || '').toLowerCase().includes(q) ||
+      (r.summary || '').toLowerCase().includes(q) ||
+      (r.creatorUsername || '').toLowerCase().includes(q) ||
+      (r.topics || []).some(t => t.toLowerCase().includes(q)) ||
+      (r.tools || []).some(t => t.toLowerCase().includes(q))
+    )
+  }, [reels, searchQuery])
+
+  if (!token) {
+    return (
+      <div className="min-h-screen bg-gradient-to-br from-slate-950 via-indigo-950 to-fuchsia-950 flex flex-col items-center justify-center p-4">
+        <div className="max-w-md w-full bg-white/95 backdrop-blur rounded-2xl shadow-2xl border border-white/20 p-8">
+          <div className="flex flex-col items-center text-center mb-6">
+            <div className="w-14 h-14 rounded-2xl bg-gradient-to-tr from-amber-500 via-pink-600 to-purple-600 flex items-center justify-center text-white shadow-lg mb-4">
+              <Instagram className="w-7 h-7" />
+            </div>
+            <h1 className="text-2xl font-bold text-gray-900">Your Personal Reel Vault</h1>
+            <p className="text-sm text-gray-600 mt-1">
+              Sign in securely with your Instagram username — we&apos;ll send your one-time login code directly to your Instagram DM.
+            </p>
+          </div>
+
+          {authError && (
+            <div className="mb-4 p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-sm">
+              {authError}
+            </div>
+          )}
+          {authMessage && (
+            <div className="mb-4 p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm">
+              {authMessage}
+            </div>
+          )}
+
+          {step === 'username' ? (
+            <form onSubmit={handleRequestOtp} className="space-y-4">
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  Instagram Username
+                </label>
+                <div className="relative">
+                  <span className="absolute left-3.5 top-2.5 text-gray-400 font-medium">@</span>
+                  <input
+                    type="text"
+                    value={igUsername}
+                    onChange={e => setIgUsername(e.target.value)}
+                    placeholder="your_insta_handle"
+                    className="w-full pl-8 pr-4 py-2.5 border border-gray-300 rounded-xl focus:ring-2 focus:ring-pink-500 focus:border-pink-500 outline-none"
+                    required
+                  />
+                </div>
+                <p className="mt-1.5 text-xs text-gray-500">
+                  Make sure you&apos;ve sent at least one DM or Reel to <span className="font-semibold">@unireelverse.in</span> on Instagram first so we can send your code.
+                </p>
+              </div>
+
+              <button
+                type="submit"
+                disabled={authLoading}
+                className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-pink-600 to-purple-600 text-white font-semibold hover:opacity-95 disabled:opacity-50 flex items-center justify-center gap-2 transition"
+              >
+                <Send className="w-4 h-4" />
+                {authLoading ? 'Sending DM Code...' : 'Send Code to My Instagram DM'}
+              </button>
+            </form>
+          ) : (
+            <form onSubmit={handleVerifyOtp} className="space-y-4">
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  6-Digit Verification Code from DM (@{igUsername})
+                </label>
+                <div className="relative">
+                  <KeyRound className="w-4 h-4 text-gray-400 absolute left-3.5 top-3" />
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={6}
+                    value={otpCode}
+                    onChange={e => setOtpCode(e.target.value.replace(/\D/g, ''))}
+                    placeholder="123456"
+                    className="w-full pl-10 pr-4 py-2.5 border border-gray-300 rounded-xl tracking-[0.35em] text-center text-lg font-mono focus:ring-2 focus:ring-pink-500 focus:border-pink-500 outline-none"
+                    required
+                  />
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                disabled={authLoading || otpCode.length < 6}
+                className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-pink-600 to-purple-600 text-white font-semibold hover:opacity-95 disabled:opacity-50 transition"
+              >
+                {authLoading ? 'Verifying...' : 'Verify & Open My Vault'}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => { setStep('username'); setAuthError(''); setAuthMessage('') }}
+                className="w-full text-sm text-gray-500 hover:text-gray-800 py-1"
+              >
+                Use a different username or resend code
+              </button>
+            </form>
+          )}
+
+          <div className="mt-6 pt-5 border-t border-gray-100 text-center">
+            <p className="text-xs text-gray-500">
+              Private &amp; isolated: only your own shared Reels, saved resources, and DM reminders are visible here.
+            </p>
+          </div>
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <div className="min-h-screen bg-slate-50">
+      <header className="bg-white border-b border-slate-200 sticky top-0 z-20">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 py-3.5 flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-amber-500 via-pink-600 to-purple-600 flex items-center justify-center text-white font-bold shadow-sm">
+              {user?.profilePicUrl ? (
+                <img src={user.profilePicUrl} alt={user.username} className="w-10 h-10 rounded-xl object-cover" />
+              ) : (
+                <Instagram className="w-5 h-5" />
+              )}
+            </div>
+            <div>
+              <h1 className="font-bold text-slate-900 leading-tight">
+                @{user?.username || 'instagram_user'}
+              </h1>
+              <p className="text-xs text-slate-500">
+                Personal Reel Vault &amp; DM Reminders
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2.5">
+            <button
+              onClick={() => { setShowNewReminder(true); setActiveTab('reminders') }}
+              className="px-3.5 py-2 rounded-xl bg-indigo-600 text-white text-sm font-medium hover:bg-indigo-700 flex items-center gap-1.5 shadow-sm"
+            >
+              <Plus className="w-4 h-4" />
+              New Reminder
+            </button>
+            <button
+              onClick={() => token && loadPortalData(token)}
+              disabled={loadingData}
+              className="p-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-100"
+              title="Refresh"
+            >
+              <RefreshCw className={`w-4 h-4 ${loadingData ? 'animate-spin' : ''}`} />
+            </button>
+            <button
+              onClick={handleLogout}
+              className="px-3 py-2 rounded-xl border border-slate-200 text-slate-600 text-sm hover:bg-slate-100 flex items-center gap-1.5"
+            >
+              <LogOut className="w-4 h-4" />
+              Sign Out
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main className="max-w-6xl mx-auto px-4 sm:px-6 py-6 space-y-6">
+        {dataError && (
+          <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-sm">
+            {dataError}
+          </div>
+        )}
+        {remFeedback && (
+          <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm flex items-center justify-between">
+            <span>{remFeedback}</span>
+            <button onClick={() => setRemFeedback('')} className="text-xs underline ml-4">Dismiss</button>
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div className="bg-white rounded-2xl border border-slate-200 p-4 flex items-center gap-4">
+            <div className="w-11 h-11 rounded-xl bg-purple-50 text-purple-600 flex items-center justify-center">
+              <BookmarkCheck className="w-5 h-5" />
+            </div>
+            <div>
+              <div className="text-2xl font-bold text-slate-900">{user?.totalReels ?? reels.length}</div>
+              <div className="text-xs text-slate-500">My Shared Reels</div>
+            </div>
+          </div>
+
+          <div className="bg-white rounded-2xl border border-slate-200 p-4 flex items-center gap-4">
+            <div className="w-11 h-11 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center">
+              <Clock className="w-5 h-5" />
+            </div>
+            <div>
+              <div className="text-2xl font-bold text-slate-900">{user?.pendingReminders ?? 0}</div>
+              <div className="text-xs text-slate-500">Upcoming DM Reminders</div>
+            </div>
+          </div>
+
+          <div className="bg-white rounded-2xl border border-slate-200 p-4 flex items-center gap-4">
+            <div className="w-11 h-11 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center">
+              <Bell className="w-5 h-5" />
+            </div>
+            <div>
+              <div className="text-2xl font-bold text-slate-900">{user?.sentReminders ?? 0}</div>
+              <div className="text-xs text-slate-500">Reminders Delivered in DM</div>
+            </div>
+          </div>
+        </div>
+
+        <div className="flex items-center justify-between flex-wrap gap-3 border-b border-slate-200 pb-3">
+          <div className="flex gap-2">
+            <button
+              onClick={() => setActiveTab('reels')}
+              className={`px-4 py-2 rounded-xl text-sm font-semibold transition ${
+                activeTab === 'reels'
+                  ? 'bg-slate-900 text-white'
+                  : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-100'
+              }`}
+            >
+              My Reels &amp; Saved Data ({reels.length})
+            </button>
+            <button
+              onClick={() => setActiveTab('reminders')}
+              className={`px-4 py-2 rounded-xl text-sm font-semibold transition flex items-center gap-1.5 ${
+                activeTab === 'reminders'
+                  ? 'bg-slate-900 text-white'
+                  : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-100'
+              }`}
+            >
+              <Bell className="w-4 h-4" />
+              My Reminders ({reminders.length})
+            </button>
+          </div>
+
+          {activeTab === 'reels' && (
+            <div className="relative w-full sm:w-72">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={e => setSearchQuery(e.target.value)}
+                placeholder="Search your reels, tools, topics..."
+                className="w-full pl-9 pr-3 py-2 text-sm bg-white border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none"
+              />
+            </div>
+          )}
+        </div>
+
+        {activeTab === 'reels' && (
+          <div className="space-y-4">
+            {filteredReels.length === 0 ? (
+              <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center">
+                <p className="text-slate-600 font-medium">No Reels found in your vault yet.</p>
+                <p className="text-sm text-slate-400 mt-1">
+                  Share any Instagram Reel, YouTube Short, or TikTok to our Instagram DM and it will appear here automatically.
+                </p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {filteredReels.map(reel => (
+                  <div key={reel.reelId} className="bg-white rounded-2xl border border-slate-200 p-5 flex flex-col justify-between shadow-sm">
+                    <div className="space-y-3">
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <div className="flex items-center gap-2 text-xs text-slate-500 mb-1">
+                            <span className="px-2 py-0.5 rounded-full bg-slate-100 font-medium text-slate-700">
+                              {reel.platform || 'INSTAGRAM'}
+                            </span>
+                            {reel.creatorUsername && <span>@{reel.creatorUsername}</span>}
+                            <span>• {new Date(reel.requestedAt).toLocaleDateString()}</span>
+                          </div>
+                          <h3 className="font-bold text-slate-900 text-base">{reel.title}</h3>
+                        </div>
+                      </div>
+
+                      {reel.summary && (
+                        <p className="text-sm text-slate-600 leading-relaxed">{reel.summary}</p>
+                      )}
+
+                      {reel.keyPoints?.length > 0 && (
+                        <div>
+                          <div className="text-xs font-semibold uppercase tracking-wide text-slate-400 mb-1">
+                            Key Points
+                          </div>
+                          <ul className="space-y-1 text-sm text-slate-700">
+                            {reel.keyPoints.slice(0, 4).map((pt, idx) => (
+                              <li key={idx} className="flex gap-1.5">
+                                <span className="text-indigo-500">•</span>
+                                <span>{pt}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+
+                      {reel.tools?.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {reel.tools.map((tool, i) => (
+                            <span key={i} className="px-2.5 py-0.5 rounded-lg bg-indigo-50 text-indigo-700 text-xs font-medium">
+                              {tool}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="mt-4 pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        {reel.resourceUrl && (
+                          <a
+                            href={reel.resourceUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 flex items-center gap-1"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" />
+                            Open Resource
+                          </a>
+                        )}
+                        {reel.sourceUrl && (
+                          <a
+                            href={reel.sourceUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="px-3 py-1.5 rounded-lg border border-slate-200 text-slate-600 text-xs font-medium hover:bg-slate-50 flex items-center gap-1"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" />
+                            Original Reel
+                          </a>
+                        )}
+                      </div>
+
+                      <button
+                        onClick={() => openReminderForReel(reel)}
+                        className="px-3 py-1.5 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 text-xs font-semibold hover:bg-amber-100 flex items-center gap-1"
+                      >
+                        <Bell className="w-3.5 h-3.5" />
+                        Set Reminder
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {activeTab === 'reminders' && (
+          <div className="space-y-5">
+            <div className="bg-indigo-50 border border-indigo-200 rounded-2xl p-4 flex items-start gap-3">
+              <Sparkles className="w-5 h-5 text-indigo-600 shrink-0 mt-0.5" />
+              <div className="text-sm text-indigo-900">
+                <p className="font-semibold">Automatic Deadline Detection &amp; Instagram DM Alerts</p>
+                <p className="text-indigo-700 mt-0.5">
+                  Whenever you share a job, internship, scholarship, or deadline Reel, our bot offers to set a reminder before the deadline. You can also message{' '}
+                  <span className="font-mono bg-white/70 px-1.5 py-0.5 rounded">&quot;remind me tomorrow at 10am&quot;</span>{' '}
+                  in Instagram DM anytime, or schedule any task below — reminders are delivered straight to your Instagram DM!
+                </p>
+              </div>
+            </div>
+
+            {showNewReminder && (
+              <form onSubmit={handleCreateReminder} className="bg-white rounded-2xl border border-slate-200 p-6 space-y-4 shadow-sm">
+                <div className="flex items-center justify-between">
+                  <h2 className="font-bold text-slate-900 text-lg">Schedule a DM Reminder</h2>
+                  <button type="button" onClick={() => setShowNewReminder(false)} className="text-sm text-slate-400 hover:text-slate-700">
+                    Cancel
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="md:col-span-2">
+                    <label className="block text-sm font-medium text-slate-700 mb-1">Task / Reminder Title *</label>
+                    <input
+                      type="text"
+                      value={remTitle}
+                      onChange={e => setRemTitle(e.target.value)}
+                      placeholder="e.g. Apply for Google STEP Internship before closing"
+                      className="w-full px-3.5 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none"
+                      required
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-sm font-medium text-slate-700 mb-1">Remind Me in Instagram DM At *</label>
+                    <input
+                      type="datetime-local"
+                      value={remRemindAt}
+                      onChange={e => setRemRemindAt(e.target.value)}
+                      className="w-full px-3.5 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none"
+                      required
+                    />
+                    <div className="flex flex-wrap gap-1.5 mt-2">
+                      <button type="button" onClick={() => applyQuickTime(0.25)} className="text-xs px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200">+15m</button>
+                      <button type="button" onClick={() => applyQuickTime(1)} className="text-xs px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200">+1h</button>
+                      <button type="button" onClick={() => applyQuickTime(6)} className="text-xs px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200">+6h</button>
+                      <button type="button" onClick={() => applyQuickTime(24)} className="text-xs px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200">+1 Day</button>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-sm font-medium text-slate-700 mb-1">Actual Deadline (optional)</label>
+                    <input
+                      type="datetime-local"
+                      value={remDeadline}
+                      onChange={e => setRemDeadline(e.target.value)}
+                      className="w-full px-3.5 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-sm font-medium text-slate-700 mb-1">Link to One of Your Reels (optional)</label>
+                    <select
+                      value={remReelId}
+                      onChange={e => setRemReelId(e.target.value)}
+                      className="w-full px-3.5 py-2 border border-slate-300 rounded-xl bg-white focus:ring-2 focus:ring-indigo-500 outline-none"
+                    >
+                      <option value="">Standalone task (no Reel linked)</option>
+                      {reels.map(r => (
+                        <option key={r.reelId} value={r.reelId}>{r.title}</option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-sm font-medium text-slate-700 mb-1">Action / Application URL (optional)</label>
+                    <input
+                      type="url"
+                      value={remUrl}
+                      onChange={e => setRemUrl(e.target.value)}
+                      placeholder="https://..."
+                      className="w-full px-3.5 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none"
+                    />
+                  </div>
+
+                  <div className="md:col-span-2">
+                    <label className="block text-sm font-medium text-slate-700 mb-1">Notes (optional)</label>
+                    <textarea
+                      rows={2}
+                      value={remDesc}
+                      onChange={e => setRemDesc(e.target.value)}
+                      placeholder="Documents needed, referral steps, resume checklist..."
+                      className="w-full px-3.5 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="submit"
+                    disabled={savingReminder}
+                    className="px-5 py-2.5 rounded-xl bg-indigo-600 text-white font-semibold hover:bg-indigo-700 disabled:opacity-50"
+                  >
+                    {savingReminder ? 'Saving...' : 'Schedule DM Reminder'}
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {reminders.length === 0 ? (
+              <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center">
+                <Calendar className="w-10 h-10 text-slate-300 mx-auto mb-3" />
+                <p className="text-slate-600 font-medium">No reminders yet</p>
+                <p className="text-sm text-slate-400 mt-1">
+                  Click &quot;New Reminder&quot; above or tap &quot;Set Reminder&quot; on any of your Reels.
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {reminders.map(rem => (
+                  <div key={rem.id} className="bg-white rounded-2xl border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-4">
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className={`px-2.5 py-0.5 rounded-full text-xs font-semibold ${
+                          rem.status === 'PENDING' ? 'bg-amber-100 text-amber-800' :
+                          rem.status === 'SENT' ? 'bg-blue-100 text-blue-800' :
+                          rem.status === 'COMPLETED' ? 'bg-emerald-100 text-emerald-800' :
+                          'bg-red-100 text-red-700'
+                        }`}>
+                          {rem.status}
+                        </span>
+                        <h3 className={`font-bold text-slate-900 ${rem.status === 'COMPLETED' ? 'line-through text-slate-400' : ''}`}>
+                          {rem.title}
+                        </h3>
+                      </div>
+
+                      {rem.description && <p className="text-sm text-slate-600">{rem.description}</p>}
+
+                      <div className="flex flex-wrap items-center gap-3 text-xs text-slate-500">
+                        <span className="flex items-center gap-1">
+                          <Clock className="w-3.5 h-3.5" />
+                          Remind DM: {new Date(rem.remindAt).toLocaleString()}
+                        </span>
+                        {rem.deadlineAt && (
+                          <span className="flex items-center gap-1 text-rose-600 font-medium">
+                            <Calendar className="w-3.5 h-3.5" />
+                            Deadline: {new Date(rem.deadlineAt).toLocaleString()}
+                          </span>
+                        )}
+                        {rem.actionUrl && (
+                          <a href={rem.actionUrl} target="_blank" rel="noreferrer" className="text-indigo-600 hover:underline flex items-center gap-1">
+                            <ExternalLink className="w-3.5 h-3.5" />
+                            Action Link
+                          </a>
+                        )}
+                      </div>
+                      {rem.lastError && (
+                        <p className="text-xs text-red-600">{rem.lastError}</p>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <button
+                        onClick={() => handleToggleReminderDone(rem)}
+                        className="px-3 py-1.5 rounded-lg border border-slate-200 text-slate-700 text-xs font-medium hover:bg-slate-100 flex items-center gap-1"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                        {rem.status === 'COMPLETED' ? 'Reopen' : 'Done'}
+                      </button>
+                      <button
+                        onClick={() => handleDeleteReminder(rem.id)}
+                        className="p-2 rounded-lg border border-slate-200 text-slate-400 hover:text-red-600 hover:bg-red-50"
+                        title="Delete Reminder"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </main>
+    </div>
+  )
+}
