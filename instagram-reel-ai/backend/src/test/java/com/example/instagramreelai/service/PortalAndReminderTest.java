@@ -1,0 +1,71 @@
+package com.example.instagramreelai.service;
+
+import com.example.instagramreelai.config.AppProperties;
+import com.example.instagramreelai.entity.DmUserAccount;
+import com.example.instagramreelai.repository.*;
+import com.example.instagramreelai.security.JwtTokenProvider;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.Test;
+
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.mock;
+
+class PortalAndReminderTest {
+
+    @Test
+    void normalizeUsernameStripsAtAndLowercases() {
+        assertEquals("tushrr.x", PortalAuthService.normalizeUsername("  @Tushrr.X  "));
+        assertEquals("workeraszz", PortalAuthService.normalizeUsername("@@WorkerAszz"));
+        assertEquals("", PortalAuthService.normalizeUsername("   "));
+    }
+
+    @Test
+    void jwtTokenProviderEmbedsRoleAndIgsidForPortalUsers() {
+        AppProperties props = new AppProperties();
+        props.getJwt().setSecret("super-secret-test-key-with-at-least-32-characters-123456");
+        props.getJwt().setExpirationMs(3600_000L);
+        JwtTokenProvider provider = new JwtTokenProvider(props);
+        provider.init();
+
+        String token = provider.generatePortalUserToken("1533223205231035", "tushrr.x");
+        assertTrue(provider.validateToken(token));
+        assertEquals("tushrr.x", provider.getUsernameFromToken(token));
+        assertEquals("IG_USER", provider.getRoleFromToken(token));
+        assertEquals("1533223205231035", provider.getIgsidFromToken(token));
+    }
+
+    @Test
+    void deterministicReminderParserHandlesRelativeAndClockTimes() {
+        AppProperties props = new AppProperties();
+        ReminderService service = new ReminderService(
+                mock(UserReminderRepository.class),
+                mock(DmUserAccountRepository.class),
+                mock(ReelRepository.class),
+                mock(ReelRequestRepository.class),
+                mock(ReelResourceRepository.class),
+                mock(PortalAuthService.class),
+                mock(com.example.instagramreelai.instagram.InstagramClient.class),
+                props,
+                new ObjectMapper()
+        );
+
+        DmUserAccount account = DmUserAccount.builder()
+                .igsid("111")
+                .pendingReminderPrompt("Apply for Google Internship")
+                .pendingReminderAt(Instant.now().plus(6, ChronoUnit.HOURS))
+                .build();
+
+        ReminderService.ParsedReminder rel = service.deterministicParse("remind me in 2 hours", account);
+        assertNotNull(rel);
+        assertEquals("Apply for Google Internship", rel.title());
+        long diffMins = ChronoUnit.MINUTES.between(Instant.now(), rel.remindAt());
+        assertTrue(diffMins >= 118 && diffMins <= 122, "Expected ~120 mins ahead, got " + diffMins);
+
+        ReminderService.ParsedReminder tod = service.deterministicParse("remind me tomorrow at 10:30 am", account);
+        assertNotNull(tod);
+        assertTrue(tod.remindAt().isAfter(Instant.now()));
+    }
+}

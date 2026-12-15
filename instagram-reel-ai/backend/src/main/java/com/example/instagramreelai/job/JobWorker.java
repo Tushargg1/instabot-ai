@@ -54,6 +54,7 @@ public class JobWorker {
     private final InstagramUserProfileService userProfileService;
     private final com.example.instagramreelai.service.AutomatedCommentWorkerService automatedCommentWorkerService;
     private final WebhookEventRepository webhookEventRepository;
+    private final com.example.instagramreelai.service.ReminderService reminderService;
 
     @Scheduled(fixedDelay = 2000)
     public void pollAndProcess() {
@@ -161,9 +162,22 @@ public class JobWorker {
 
             // Stage: REPLYING to every pending request for this canonical Reel.
             jobService.updateStatus(job.getId(), workerId, JobStatus.REPLYING, JobStatus.REPLYING);
+            List<String> recipientSenderIds = requestRepository
+                    .findByReelIdAndReplyStatusAndInstagramSenderIdIsNotNullOrderByCreatedAtAsc(reel.getId(), "PENDING")
+                    .stream().map(ReelRequest::getInstagramSenderId).distinct().toList();
             String replyMessage = formatReply(summaryResult);
             cacheService.putReply(reel.getId(), replyMessage);
             boolean deliveredToAll = fanOut(reel, replyMessage, accountId, accessToken);
+
+            // Proactive deadline/opportunity reminder prompt in DM if Reel is actionable (jobs, deadlines, forms, etc.)
+            if (!recipientSenderIds.isEmpty()) {
+                final String finalAccountId = accountId;
+                final String finalToken = accessToken;
+                final String transcriptText = transcription.text();
+                java.util.concurrent.CompletableFuture.runAsync(() ->
+                        reminderService.detectAndPromptIfActionable(
+                                reel, summaryResult, transcriptText, recipientSenderIds, finalAccountId, finalToken));
+            }
 
             reel.setProcessingStatus(JobStatus.COMPLETED);
             reelRepository.save(reel);

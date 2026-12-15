@@ -37,12 +37,30 @@ public class JwtTokenProvider {
                 .compact();
     }
 
+    public String generatePortalUserToken(String igsid, String instagramUsername) {
+        Date now = new Date();
+        Date expiry = new Date(now.getTime() + appProperties.getJwt().getExpirationMs());
+
+        return Jwts.builder()
+                .subject(instagramUsername)
+                .claim("role", "IG_USER")
+                .claim("igsid", igsid)
+                .issuedAt(now)
+                .expiration(expiry)
+                .signWith(key)
+                .compact();
+    }
+
     public String getUsernameFromToken(String token) {
         return parseClaims(token).getSubject();
     }
 
     public String getRoleFromToken(String token) {
         return parseClaims(token).get("role", String.class);
+    }
+
+    public String getIgsidFromToken(String token) {
+        return parseClaims(token).get("igsid", String.class);
     }
 
     public boolean validateToken(String token) {

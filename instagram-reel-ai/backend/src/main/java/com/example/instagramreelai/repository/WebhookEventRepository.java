@@ -20,4 +20,7 @@ public interface WebhookEventRepository extends JpaRepository<InstagramWebhookEv
     /** Events from a specific sender. */
     @Query("SELECT e FROM InstagramWebhookEvent e WHERE e.senderId = :senderId ORDER BY e.receivedAt DESC")
     Page<InstagramWebhookEvent> findBySenderIdOrderByReceivedAtDesc(@Param("senderId") String senderId, Pageable pageable);
+
+    @Query("SELECT DISTINCT e.senderId FROM InstagramWebhookEvent e WHERE e.senderId IS NOT NULL")
+    java.util.List<String> findDistinctSenderIds();
 }

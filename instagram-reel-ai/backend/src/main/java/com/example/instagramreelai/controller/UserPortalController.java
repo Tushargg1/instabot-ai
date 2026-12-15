@@ -1,0 +1,181 @@
+package com.example.instagramreelai.controller;
+
+import com.example.instagramreelai.entity.*;
+import com.example.instagramreelai.repository.*;
+import com.example.instagramreelai.service.PortalAuthService;
+import com.example.instagramreelai.service.ReminderService;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import lombok.RequiredArgsConstructor;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.Authentication;
+import org.springframework.web.bind.annotation.*;
+
+import java.time.Instant;
+import java.util.*;
+
+/**
+ * Authenticated Instagram User Portal endpoints.
+ * Strictly isolated by the authenticated user's verified IGSID from the JWT token.
+ */
+@RestController
+@RequestMapping("/api/portal")
+@RequiredArgsConstructor
+public class UserPortalController {
+
+    private final PortalAuthService portalAuthService;
+    private final ReminderService reminderService;
+    private final DmUserAccountRepository userAccountRepository;
+    private final ReelRequestRepository reelRequestRepository;
+    private final ReelResourceRepository reelResourceRepository;
+    private final ExtractedKnowledgeItemRepository knowledgeItemRepository;
+    private final UserReminderRepository userReminderRepository;
+    private final ObjectMapper objectMapper;
+
+    private String requireIgsid(Authentication auth) {
+        if (auth == null || auth.getDetails() == null) {
+            throw new IllegalStateException("Missing Instagram user session.");
+        }
+        String igsid = auth.getDetails().toString();
+        if (igsid.isBlank()) {
+            throw new IllegalStateException("Invalid Instagram user session.");
+        }
+        return igsid;
+    }
+
+    @GetMapping("/me")
+    public ResponseEntity<?> me(Authentication auth) {
+        String igsid = requireIgsid(auth);
+        DmUserAccount account = portalAuthService.getOrCreateByIgsid(igsid);
+        List<ReelRequest> requests = reelRequestRepository.findByInstagramSenderIdWithReelAndSummary(igsid);
+        long uniqueReels = requests.stream().map(r -> r.getReel().getId()).distinct().count();
+        long pendingReminders = userReminderRepository.countByIgsidAndStatus(igsid, "PENDING");
+        long sentReminders = userReminderRepository.countByIgsidAndStatus(igsid, "SENT");
+
+        return ResponseEntity.ok(Map.of(
+                "igsid", igsid,
+                "username", account.getInstagramUsername() != null ? account.getInstagramUsername() : auth.getName(),
+                "displayName", account.getDisplayName() != null ? account.getDisplayName() : auth.getName(),
+                "profilePicUrl", account.getProfilePicUrl() != null ? account.getProfilePicUrl() : "",
+                "totalReels", uniqueReels,
+                "pendingReminders", pendingReminders,
+                "sentReminders", sentReminders
+        ));
+    }
+
+    @GetMapping("/reels")
+    public ResponseEntity<List<Map<String, Object>>> myReels(Authentication auth) {
+        String igsid = requireIgsid(auth);
+        List<ReelRequest> requests = reelRequestRepository.findByInstagramSenderIdWithReelAndSummary(igsid);
+
+        // Deduplicate by reel ID while preserving newest request order
+        Map<UUID, ReelRequest> uniqueByReel = new LinkedHashMap<>();
+        for (ReelRequest req : requests) {
+            uniqueByReel.putIfAbsent(req.getReel().getId(), req);
+        }
+
+        List<Map<String, Object>> result = new ArrayList<>();
+        for (ReelRequest req : uniqueByReel.values()) {
+            Reel reel = req.getReel();
+            ReelSummary summary = reel.getSummary();
+            Optional<ReelResource> resourceOpt = reelResourceRepository.findByReelId(reel.getId());
+            List<ExtractedKnowledgeItem> knowledgeItems = knowledgeItemRepository.findByReelId(reel.getId());
+
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("reelId", reel.getId());
+            item.put("sourceUrl", reel.getSourceUrl());
+            item.put("platform", reel.getPlatform());
+            item.put("creatorUsername", reel.getCreatorUsername());
+            item.put("processingStatus", reel.getProcessingStatus());
+            item.put("requestedAt", req.getCreatedAt());
+            item.put("replyStatus", req.getReplyStatus());
+
+            if (summary != null) {
+                item.put("title", summary.getTitle());
+                item.put("summary", summary.getSummary());
+                item.put("keyPoints", parseStringList(summary.getKeyPoints()));
+                item.put("actionItems", parseStringList(summary.getActionItems()));
+                item.put("tools", parseStringList(summary.getToolsOrProducts()));
+                item.put("topics", parseStringList(summary.getTopics()));
+            } else {
+                item.put("title", "Processing Reel...");
+                item.put("summary", null);
+                item.put("keyPoints", List.of());
+                item.put("actionItems", List.of());
+                item.put("tools", List.of());
+                item.put("topics", List.of());
+            }
+
+            if (resourceOpt.isPresent()) {
+                ReelResource res = resourceOpt.get();
+                item.put("resourceUrl", res.getResourceUrl());
+                item.put("resourceStatus", res.getStatus());
+                item.put("requiredAction", res.getRequiredAction());
+                item.put("actionPayload", res.getActionPayload());
+            }
+
+            item.put("knowledgeItems", knowledgeItems.stream().map(k -> Map.of(
+                    "id", k.getId(),
+                    "category", k.getCategory() != null ? k.getCategory() : "",
+                    "title", k.getTitle() != null ? k.getTitle() : "",
+                    "summary", k.getSummary() != null ? k.getSummary() : "",
+                    "keyData", k.getKeyData() != null ? k.getKeyData() : ""
+            )).toList());
+
+            result.add(item);
+        }
+
+        return ResponseEntity.ok(result);
+    }
+
+    @GetMapping("/reminders")
+    public ResponseEntity<List<ReminderService.ReminderDto>> myReminders(Authentication auth) {
+        String igsid = requireIgsid(auth);
+        return ResponseEntity.ok(reminderService.listForUser(igsid));
+    }
+
+    @PostMapping("/reminders")
+    public ResponseEntity<?> createReminder(
+            @RequestBody ReminderService.CreateReminderRequest body,
+            Authentication auth) {
+        try {
+            String igsid = requireIgsid(auth);
+            return ResponseEntity.ok(reminderService.createForUser(igsid, auth.getName(), body));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
+        }
+    }
+
+    @PatchMapping("/reminders/{id}")
+    public ResponseEntity<?> updateReminder(
+            @PathVariable UUID id,
+            @RequestBody ReminderService.UpdateReminderRequest body,
+            Authentication auth) {
+        try {
+            String igsid = requireIgsid(auth);
+            return ResponseEntity.ok(reminderService.updateForUser(igsid, id, body));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
+        }
+    }
+
+    @DeleteMapping("/reminders/{id}")
+    public ResponseEntity<?> deleteReminder(@PathVariable UUID id, Authentication auth) {
+        try {
+            String igsid = requireIgsid(auth);
+            reminderService.deleteForUser(igsid, id);
+            return ResponseEntity.noContent().build();
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
+        }
+    }
+
+    private List<String> parseStringList(String json) {
+        if (json == null || json.isBlank()) return List.of();
+        try {
+            return objectMapper.readValue(json, new TypeReference<List<String>>() {});
+        } catch (Exception e) {
+            return List.of();
+        }
+    }
+}

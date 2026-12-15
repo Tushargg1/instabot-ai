@@ -12,6 +12,10 @@ public interface ReelRequestRepository extends JpaRepository<ReelRequest, UUID> 
     boolean existsByWebhookEventId(UUID webhookEventId);
     boolean existsBySourceAndExternalRequestId(String source, String externalRequestId);
     List<ReelRequest> findByReelId(UUID reelId);
+    @Query("SELECT rr FROM ReelRequest rr JOIN FETCH rr.reel r LEFT JOIN FETCH r.summary WHERE rr.instagramSenderId = :senderId ORDER BY rr.createdAt DESC")
+    List<ReelRequest> findByInstagramSenderIdWithReelAndSummary(@org.springframework.data.repository.query.Param("senderId") String senderId);
+    @Query("SELECT DISTINCT r.instagramSenderId FROM ReelRequest r WHERE r.instagramSenderId IS NOT NULL")
+    List<String> findDistinctSenderIds();
     Optional<ReelRequest> findTopByInstagramSenderIdOrderByCreatedAtDesc(String instagramSenderId);
     List<ReelRequest> findByReelIdAndReplyStatusAndInstagramSenderIdIsNotNullOrderByCreatedAtAsc(
             UUID reelId, String replyStatus);

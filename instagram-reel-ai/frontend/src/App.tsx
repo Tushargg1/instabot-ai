@@ -19,14 +19,17 @@ import KnowledgeHubPage from './pages/KnowledgeHubPage'
 import AnalyticsPage from './pages/AnalyticsPage'
 import LeadsPage from './pages/LeadsPage'
 import MarketingPage from './pages/MarketingPage'
+import UserPortalPage from './pages/UserPortalPage'
 
 export default function App() {
   const { isAuthenticated, username, role, login, register, demoLogin, logout } = useAuth()
 
   return (
     <Routes>
-      {/* Public submission - no auth required */}
+      {/* Public submission & Instagram user self-service portal */}
       <Route path="/submit/:token" element={<PublicSubmitPage />} />
+      <Route path="/portal" element={<UserPortalPage />} />
+      <Route path="/me" element={<Navigate to="/portal" replace />} />
 
       {/* Auth-protected routes */}
       {!isAuthenticated ? (

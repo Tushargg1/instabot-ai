@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Link } from 'react-router-dom'
 
 interface Props {
   onLogin: (username: string, password: string) => Promise<void>
@@ -152,13 +153,22 @@ export default function LoginPage({ onLogin, onRegister, onDemoLogin }: Props) {
           <p className="text-center text-xs text-gray-400">Available only in local development mode.</p>
         </form>
 
-        <div className="mt-6 text-center">
+        <div className="mt-6 text-center space-y-3">
           <button
             onClick={() => { setIsRegistering(!isRegistering); setError('') }}
             className="text-sm text-blue-600 hover:text-blue-800"
           >
             {isRegistering ? 'Already have an account? Sign in' : "Don't have an account? Register"}
           </button>
+
+          <div className="pt-4 border-t border-gray-100">
+            <Link
+              to="/portal"
+              className="block w-full py-2.5 px-4 rounded-lg bg-gradient-to-r from-pink-600 to-purple-600 text-white text-sm font-semibold hover:opacity-95 transition"
+            >
+              Instagram User? Open Personal Reel Vault &amp; DM Login →
+            </Link>
+          </div>
         </div>
       </div>
     </div>

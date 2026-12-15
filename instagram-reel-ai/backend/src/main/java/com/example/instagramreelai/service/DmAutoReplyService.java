@@ -38,6 +38,8 @@ public class DmAutoReplyService {
     private final LeadCaptureService leadCaptureService;
     private final MarketingOutreachService marketingOutreachService;
     private final AutoReplyPauseService autoReplyPauseService;
+    private final ReminderService reminderService;
+    private final PortalAuthService portalAuthService;
 
     // ------------------------------------------------------------------ CRUD
 
@@ -151,6 +153,11 @@ public class DmAutoReplyService {
 
         String text = messageText != null ? messageText : "";
 
+        // Keep user profile cached for @username DM OTP login lookup
+        try {
+            portalAuthService.getOrCreateByIgsid(senderId);
+        } catch (Exception ignored) {}
+
         // ── 0. Check for Email Lead Capture ──
         try {
             Optional<String> leadReply = leadCaptureService.processPotentialEmailLead(senderId, text);
@@ -174,6 +181,21 @@ public class DmAutoReplyService {
             }
         } catch (Exception e) {
             log.warn("Marketing sales conversation error for sender={}: {}", senderId, e.getMessage());
+        }
+
+        // ── 0.75 Check for Reminder / Deadline Scheduling in DM ──
+        try {
+            Optional<String> reminderReply = reminderService.handlePotentialReminderDm(senderId, text);
+            if (reminderReply.isPresent()) {
+                boolean sent = instagramClient.sendReply(accountId, senderId, reminderReply.get(), accessToken);
+                if (sent) {
+                    portalAuthService.persistOutgoingBotDm(accountId, senderId, reminderReply.get());
+                    log.info("Reminder bot reply sent to sender={}", senderId);
+                    return;
+                }
+            }
+        } catch (Exception e) {
+            log.warn("Reminder DM handler error for sender={}: {}", senderId, e.getMessage());
         }
 
         // ── 1. Conversational AI Q&A or Unlock check on recently shared Reel ──
