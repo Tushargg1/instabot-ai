@@ -29,11 +29,29 @@ public class AutomatedCommentWorkerService {
     private final InstagramClient instagramClient;
     private final AppProperties appProperties;
     private final EncryptionService encryptionService;
+    private final UserSettingsService userSettingsService;
 
     // In-memory live tracking of local/external comment workers
     private volatile Instant lastWorkerHeartbeat = null;
     private volatile String liveWorkerStatus = "NOT_RESPONDING";
     private volatile String liveWorkerAccount = null;
+
+    public String getWorkerSessionId() {
+        String envSid = System.getenv("WORKER_IG_SESSIONID");
+        if (envSid != null && !envSid.isBlank()) {
+            return envSid.trim();
+        }
+        return userRepository.findByUsername(appProperties.getAdmin().getUsername())
+                .flatMap(admin -> userSettingsService.getSetting(admin.getId(), UserSettingsService.WORKER_IG_SESSIONID))
+                .orElse("");
+    }
+
+    public void saveWorkerSessionId(String sessionId) {
+        if (sessionId == null || sessionId.isBlank()) return;
+        userRepository.findByUsername(appProperties.getAdmin().getUsername())
+                .ifPresent(admin -> userSettingsService.saveSetting(
+                        admin.getId(), UserSettingsService.WORKER_IG_SESSIONID, sessionId.trim()));
+    }
 
     public void updateWorkerHeartbeat(String status, String account) {
         this.lastWorkerHeartbeat = Instant.now();

@@ -67,4 +67,26 @@ public class WorkerInstanceController {
     public ResponseEntity<Map<String, Object>> getWorkerStatus() {
         return ResponseEntity.ok(automatedCommentWorkerService.getWorkerLiveStatus());
     }
+
+    /**
+     * Retrieves the saved Instagram sessionid for the cloud comment worker.
+     */
+    @GetMapping("/session")
+    public ResponseEntity<Map<String, String>> getWorkerSession() {
+        String sid = automatedCommentWorkerService.getWorkerSessionId();
+        return ResponseEntity.ok(Map.of("sessionId", sid != null ? sid : ""));
+    }
+
+    /**
+     * Saves/updates the Instagram sessionid for the cloud comment worker (encrypted in DB).
+     */
+    @PostMapping("/session")
+    public ResponseEntity<Map<String, String>> saveWorkerSession(@RequestBody Map<String, String> body) {
+        String sid = body != null ? body.get("sessionId") : null;
+        if (sid == null || sid.isBlank()) {
+            return ResponseEntity.badRequest().body(Map.of("error", "sessionId is required"));
+        }
+        automatedCommentWorkerService.saveWorkerSessionId(sid);
+        return ResponseEntity.ok(Map.of("status", "SESSION_SAVED"));
+    }
 }
