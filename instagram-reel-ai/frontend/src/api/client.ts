@@ -38,9 +38,9 @@ class ApiClient {
     if (authenticated && this.token) headers.Authorization = `Bearer ${this.token}`
 
     const response = await fetch(`${API_BASE}${path}`, { ...options, headers })
-    if (authenticated && (response.status === 401 || response.status === 403)) {
+    if (authenticated && response.status === 401) {
       this.setToken(null)
-      window.location.href = '/'
+      window.dispatchEvent(new Event('auth:expired'))
       throw new Error('Unauthorized or session expired')
     }
     if (!response.ok) {

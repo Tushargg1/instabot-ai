@@ -18,6 +18,17 @@ import {
 } from 'lucide-react'
 
 const PORTAL_TOKEN_KEY = 'portal_token'
+const AUTH_STEP_KEY = 'portal_auth_step'
+const AUTH_USER_KEY = 'portal_auth_username'
+
+function getTabFromUrl(): 'reels' | 'reminders' {
+  const path = window.location.pathname.toLowerCase()
+  const params = new URLSearchParams(window.location.search)
+  if (path.endsWith('/reminders') || params.get('tab') === 'reminders') {
+    return 'reminders'
+  }
+  return 'reels'
+}
 
 interface PortalUser {
   igsid: string
@@ -98,9 +109,11 @@ function toLocalDateTimeInput(date: Date): string {
 export default function App() {
   const [token, setToken] = useState<string | null>(() => localStorage.getItem(PORTAL_TOKEN_KEY))
 
-  // Auth flow states
-  const [step, setStep] = useState<'username' | 'otp'>('username')
-  const [igUsername, setIgUsername] = useState('')
+  // Auth flow states (persisted across refresh while waiting for DM code)
+  const [step, setStep] = useState<'username' | 'otp'>(() =>
+    sessionStorage.getItem(AUTH_STEP_KEY) === 'otp' ? 'otp' : 'username'
+  )
+  const [igUsername, setIgUsername] = useState(() => sessionStorage.getItem(AUTH_USER_KEY) || '')
   const [otpCode, setOtpCode] = useState('')
   const [authMessage, setAuthMessage] = useState('')
   const [authError, setAuthError] = useState('')
@@ -112,8 +125,22 @@ export default function App() {
   const [reminders, setReminders] = useState<PortalReminder[]>([])
   const [loadingData, setLoadingData] = useState(false)
   const [dataError, setDataError] = useState('')
-  const [activeTab, setActiveTab] = useState<'reels' | 'reminders'>('reels')
+  const [activeTab, setActiveTabState] = useState<'reels' | 'reminders'>(getTabFromUrl)
   const [searchQuery, setSearchQuery] = useState('')
+
+  const setActiveTab = (tab: 'reels' | 'reminders') => {
+    setActiveTabState(tab)
+    const targetPath = tab === 'reminders' ? '/reminders' : '/reels'
+    if (window.location.pathname !== targetPath) {
+      window.history.pushState(null, '', targetPath)
+    }
+  }
+
+  useEffect(() => {
+    const onPopState = () => setActiveTabState(getTabFromUrl())
+    window.addEventListener('popstate', onPopState)
+    return () => window.removeEventListener('popstate', onPopState)
+  }, [])
 
   // Create Reminder form states
   const [showNewReminder, setShowNewReminder] = useState(false)
@@ -168,6 +195,8 @@ export default function App() {
       })
       setIgUsername(res.username)
       setAuthMessage(res.message)
+      sessionStorage.setItem(AUTH_USER_KEY, res.username)
+      sessionStorage.setItem(AUTH_STEP_KEY, 'otp')
       setStep('otp')
     } catch (err: unknown) {
       setAuthError(err instanceof Error ? err.message : 'Could not send verification code')
@@ -186,6 +215,8 @@ export default function App() {
         body: JSON.stringify({ username: igUsername, code: otpCode }),
       })
       localStorage.setItem(PORTAL_TOKEN_KEY, res.token)
+      sessionStorage.removeItem(AUTH_STEP_KEY)
+      sessionStorage.removeItem(AUTH_USER_KEY)
       setToken(res.token)
       setOtpCode('')
     } catch (err: unknown) {
@@ -197,6 +228,8 @@ export default function App() {
 
   const handleLogout = () => {
     localStorage.removeItem(PORTAL_TOKEN_KEY)
+    sessionStorage.removeItem(AUTH_STEP_KEY)
+    sessionStorage.removeItem(AUTH_USER_KEY)
     setToken(null)
     setUser(null)
     setReels([])
@@ -368,7 +401,12 @@ export default function App() {
 
               <button
                 type="button"
-                onClick={() => { setStep('username'); setAuthError(''); setAuthMessage('') }}
+                onClick={() => {
+                  sessionStorage.removeItem(AUTH_STEP_KEY)
+                  setStep('username')
+                  setAuthError('')
+                  setAuthMessage('')
+                }}
                 className="w-full text-sm text-gray-500 hover:text-gray-800 py-1"
               >
                 Use a different username or resend code

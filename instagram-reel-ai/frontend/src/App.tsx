@@ -28,7 +28,7 @@ export default function App() {
     <Routes>
       {/* Public submission & Instagram user self-service portal */}
       <Route path="/submit/:token" element={<PublicSubmitPage />} />
-      <Route path="/portal" element={<UserPortalPage />} />
+      <Route path="/portal/*" element={<UserPortalPage />} />
       <Route path="/me" element={<Navigate to="/portal" replace />} />
 
       {/* Auth-protected routes */}
