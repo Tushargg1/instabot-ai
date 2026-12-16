@@ -4,7 +4,7 @@ import { useSearchParams } from 'react-router-dom'
 import { Copy, Check, ExternalLink } from 'lucide-react'
 import { apiClient } from '../api/client'
 
-const PUBLIC_PORTAL_URL = 'https://public-portal-ecru.vercel.app'
+const PUBLIC_PORTAL_URL = 'https://unireelverse.vercel.app'
 
 export default function InstagramPage() {
   const queryClient = useQueryClient()

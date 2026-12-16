@@ -590,7 +590,7 @@ public class ReminderService {
         if (envUrl != null && !envUrl.isBlank()) {
             return envUrl.trim().replaceAll("/+$", "");
         }
-        return "https://public-portal-ecru.vercel.app";
+        return "https://unireelverse.vercel.app";
     }
 
     public record OpportunityDetection(boolean actionable, String title, Instant deadlineAt, Instant suggestedRemindAt) {}
