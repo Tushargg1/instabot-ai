@@ -68,4 +68,13 @@ class PortalAndReminderTest {
         assertNotNull(tod);
         assertTrue(tod.remindAt().isAfter(Instant.now()));
     }
+
+    @Test
+    void sanitizeHttpUrlRejectsUnsafeSchemes() {
+        assertEquals("https://example.com/job", ReminderService.sanitizeHttpUrl("  https://example.com/job "));
+        assertEquals("http://example.com", ReminderService.sanitizeHttpUrl("http://example.com"));
+        assertNull(ReminderService.sanitizeHttpUrl("   "));
+        assertThrows(IllegalArgumentException.class, () -> ReminderService.sanitizeHttpUrl("javascript:alert(1)"));
+        assertThrows(IllegalArgumentException.class, () -> ReminderService.sanitizeHttpUrl("data:text/html,<script>alert(1)</script>"));
+    }
 }

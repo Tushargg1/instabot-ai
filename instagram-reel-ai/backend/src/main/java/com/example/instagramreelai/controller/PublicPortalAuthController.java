@@ -1,21 +1,56 @@
 package com.example.instagramreelai.controller;
 
 import com.example.instagramreelai.service.PortalAuthService;
+import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
+import java.time.Instant;
+import java.util.Deque;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedDeque;
 
 @RestController
 @RequestMapping("/api/public/portal-auth")
 @RequiredArgsConstructor
 public class PublicPortalAuthController {
 
+    private static final int MAX_REQUESTS_PER_IP_WINDOW = 10;
+    private static final long WINDOW_SECONDS = 300; // 5 minutes
+    private final Map<String, Deque<Instant>> ipRequestWindows = new ConcurrentHashMap<>();
+
     private final PortalAuthService portalAuthService;
 
+    private boolean isRateLimited(HttpServletRequest request) {
+        String forwarded = request.getHeader("X-Forwarded-For");
+        String ip = (forwarded != null && !forwarded.isBlank())
+                ? forwarded.split(",")[0].trim()
+                : request.getRemoteAddr();
+        if (ip == null || ip.isBlank()) ip = "unknown";
+
+        Instant cutoff = Instant.now().minusSeconds(WINDOW_SECONDS);
+        Deque<Instant> timestamps = ipRequestWindows.computeIfAbsent(ip, k -> new ConcurrentLinkedDeque<>());
+        synchronized (timestamps) {
+            while (!timestamps.isEmpty() && timestamps.peekFirst().isBefore(cutoff)) {
+                timestamps.pollFirst();
+            }
+            if (timestamps.size() >= MAX_REQUESTS_PER_IP_WINDOW) {
+                return true;
+            }
+            timestamps.addLast(Instant.now());
+            return false;
+        }
+    }
+
     @PostMapping("/request-otp")
-    public ResponseEntity<?> requestOtp(@RequestBody Map<String, String> body) {
+    public ResponseEntity<?> requestOtp(@RequestBody Map<String, String> body, HttpServletRequest request) {
+        if (isRateLimited(request)) {
+            return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+                    .body(Map.of("error", "Too many code requests. Please wait a few minutes and try again."));
+        }
         try {
             String username = body != null ? body.get("username") : null;
             var res = portalAuthService.requestDmOtp(username);
@@ -34,7 +69,11 @@ public class PublicPortalAuthController {
     }
 
     @PostMapping("/verify-otp")
-    public ResponseEntity<?> verifyOtp(@RequestBody Map<String, String> body) {
+    public ResponseEntity<?> verifyOtp(@RequestBody Map<String, String> body, HttpServletRequest request) {
+        if (isRateLimited(request)) {
+            return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+                    .body(Map.of("error", "Too many verification attempts. Please wait a few minutes and try again."));
+        }
         try {
             String username = body != null ? body.get("username") : null;
             String code = body != null ? body.get("code") : null;

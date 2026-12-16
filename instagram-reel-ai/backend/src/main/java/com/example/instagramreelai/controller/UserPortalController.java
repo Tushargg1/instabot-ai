@@ -33,12 +33,13 @@ public class UserPortalController {
     private final ObjectMapper objectMapper;
 
     private String requireIgsid(Authentication auth) {
-        if (auth == null || auth.getDetails() == null) {
-            throw new IllegalStateException("Missing Instagram user session.");
+        if (auth == null || !(auth.getDetails() instanceof String igsid) || igsid.isBlank()) {
+            throw new IllegalStateException("Missing or invalid Instagram user session.");
         }
-        String igsid = auth.getDetails().toString();
-        if (igsid.isBlank()) {
-            throw new IllegalStateException("Invalid Instagram user session.");
+        boolean isIgUser = auth.getAuthorities().stream()
+                .anyMatch(a -> "ROLE_IG_USER".equals(a.getAuthority()));
+        if (!isIgUser) {
+            throw new IllegalStateException("Unauthorized role for user portal.");
         }
         return igsid;
     }

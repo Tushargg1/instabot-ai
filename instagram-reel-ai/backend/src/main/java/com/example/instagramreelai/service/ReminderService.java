@@ -83,7 +83,7 @@ public class ReminderService {
         }
 
         Reel linkedReel = null;
-        String actionUrl = req.actionUrl();
+        String actionUrl = sanitizeHttpUrl(req.actionUrl());
         if (req.reelId() != null) {
             // Strict ownership check: user can only attach a Reel they actually requested
             boolean ownsReel = reelRequestRepository.findByInstagramSenderIdWithReelAndSummary(igsid)
@@ -93,11 +93,11 @@ public class ReminderService {
                 throw new IllegalArgumentException("You can only link reminders to Reels you shared.");
             }
             linkedReel = reelRepository.findById(req.reelId()).orElse(null);
-            if ((actionUrl == null || actionUrl.isBlank()) && linkedReel != null) {
-                actionUrl = reelResourceRepository.findByReelId(linkedReel.getId())
+            if (actionUrl == null && linkedReel != null) {
+                actionUrl = sanitizeHttpUrl(reelResourceRepository.findByReelId(linkedReel.getId())
                         .map(ReelResource::getResourceUrl)
                         .filter(u -> u != null && !u.isBlank())
-                        .orElse(linkedReel.getSourceUrl());
+                        .orElse(linkedReel.getSourceUrl()));
             }
         }
 
@@ -107,7 +107,7 @@ public class ReminderService {
                 .reel(linkedReel)
                 .title(req.title().trim())
                 .description(req.description() != null ? req.description().trim() : null)
-                .actionUrl(actionUrl != null ? actionUrl.trim() : null)
+                .actionUrl(actionUrl)
                 .deadlineAt(req.deadlineAt())
                 .remindAt(req.remindAt())
                 .status("PENDING")
@@ -129,7 +129,7 @@ public class ReminderService {
             reminder.setDescription(req.description().trim());
         }
         if (req.actionUrl() != null) {
-            reminder.setActionUrl(req.actionUrl().trim());
+            reminder.setActionUrl(sanitizeHttpUrl(req.actionUrl()));
         }
         if (req.deadlineAt() != null) {
             reminder.setDeadlineAt(req.deadlineAt());
@@ -319,7 +319,6 @@ public class ReminderService {
     // ------------------------------------------------------------------ SCHEDULED DM DISPATCHER
 
     @Scheduled(fixedDelay = 20000)
-    @Transactional
     public void dispatchDueReminders() {
         List<UserReminder> due = reminderRepository
                 .findByStatusAndRemindAtLessThanEqualOrderByRemindAtAsc("PENDING", Instant.now());
@@ -334,6 +333,10 @@ public class ReminderService {
 
         for (UserReminder reminder : due) {
             try {
+                // Claim row first so concurrent polls cannot double-send
+                reminder.setStatus("SENDING");
+                reminderRepository.saveAndFlush(reminder);
+
                 StringBuilder msg = new StringBuilder();
                 msg.append("⏰ REMINDER: ").append(reminder.getTitle()).append("\n\n");
                 if (reminder.getDescription() != null && !reminder.getDescription().isBlank()) {
@@ -363,8 +366,22 @@ public class ReminderService {
                 reminder.setLastError(e.getMessage());
                 log.error("Failed dispatching reminder id={}: {}", reminder.getId(), e.getMessage());
             }
-            reminderRepository.save(reminder);
+            reminderRepository.saveAndFlush(reminder);
         }
+    }
+
+    /** Rejects dangerous URL schemes such as javascript: or data: (XSS protection). */
+    public static String sanitizeHttpUrl(String rawUrl) {
+        if (rawUrl == null || rawUrl.isBlank()) return null;
+        String trimmed = rawUrl.trim();
+        try {
+            URI uri = URI.create(trimmed);
+            String scheme = uri.getScheme();
+            if ("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme)) {
+                return trimmed;
+            }
+        } catch (Exception ignored) {}
+        throw new IllegalArgumentException("Action URL must start with http:// or https://");
     }
 
     // ------------------------------------------------------------------ AI & PARSING HELPERS

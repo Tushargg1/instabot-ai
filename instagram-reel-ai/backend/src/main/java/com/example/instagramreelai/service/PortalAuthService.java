@@ -15,10 +15,14 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.stream.Collectors;
 
 @Slf4j
 @Service
@@ -28,6 +32,9 @@ public class PortalAuthService {
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final int OTP_TTL_MINUTES = 10;
     private static final int MAX_ATTEMPTS = 5;
+    private static final long OTP_COOLDOWN_SECONDS = 45;
+
+    private final Map<String, Instant> lastOtpRequestByUser = new ConcurrentHashMap<>();
 
     private final DmUserAccountRepository userAccountRepository;
     private final DmAuthChallengeRepository challengeRepository;
@@ -60,14 +67,18 @@ public class PortalAuthService {
             return cached;
         }
 
-        // Scan distinct sender IDs from Reel requests and DM webhook events
+        // Scan distinct sender IDs from Reel requests and DM webhook events (skipping already-cached IGSIDs)
         String botAccountId = resolveBotAccountId();
+        Set<String> alreadyCachedIgsids = userAccountRepository.findAll().stream()
+                .map(DmUserAccount::getIgsid)
+                .collect(Collectors.toSet());
         Set<String> candidateIds = new LinkedHashSet<>();
         candidateIds.addAll(reelRequestRepository.findDistinctSenderIds());
         candidateIds.addAll(webhookEventRepository.findDistinctSenderIds());
 
         for (String senderId : candidateIds) {
             if (senderId == null || senderId.isBlank() || senderId.equals(botAccountId)) continue;
+            if (alreadyCachedIgsids.contains(senderId)) continue;
             try {
                 Optional<InstagramUserProfile> profileOpt = userProfileService.getProfile(senderId);
                 if (profileOpt.isPresent()) {
@@ -121,6 +132,12 @@ public class PortalAuthService {
             throw new IllegalArgumentException("Please enter your Instagram username.");
         }
 
+        Instant lastReq = lastOtpRequestByUser.get(cleanUsername);
+        if (lastReq != null && Instant.now().isBefore(lastReq.plusSeconds(OTP_COOLDOWN_SECONDS))) {
+            long waitSec = ChronoUnit.SECONDS.between(Instant.now(), lastReq.plusSeconds(OTP_COOLDOWN_SECONDS)) + 1;
+            throw new IllegalArgumentException("Please wait " + waitSec + "s before requesting another login code.");
+        }
+
         Optional<DmUserAccount> userOpt = resolveAccountByUsername(cleanUsername);
         if (userOpt.isEmpty()) {
             throw new IllegalStateException(
@@ -157,6 +174,7 @@ public class PortalAuthService {
             throw new IllegalStateException(
                     "Instagram did not allow sending the DM right now (Meta requires an active DM within the last 24 hours). Send 'hi' to our Instagram DM first and try again!");
         }
+        lastOtpRequestByUser.put(cleanUsername, Instant.now());
         persistOutgoingBotDm(accountId, igsid, dmMessage);
         log.info("Sent DM OTP login code to @{} (igsid={})", cleanUsername, igsid);
 
@@ -190,7 +208,11 @@ public class PortalAuthService {
             throw new IllegalArgumentException("Too many incorrect attempts. Please request a new code.");
         }
 
-        if (!challenge.getOtpCode().equals(code)) {
+        boolean codeMatches = MessageDigest.isEqual(
+                challenge.getOtpCode().getBytes(StandardCharsets.UTF_8),
+                code.getBytes(StandardCharsets.UTF_8)
+        );
+        if (!codeMatches) {
             challenge.setAttempts(challenge.getAttempts() + 1);
             challengeRepository.save(challenge);
             throw new IllegalArgumentException("Invalid verification code. Check your Instagram DM and try again.");

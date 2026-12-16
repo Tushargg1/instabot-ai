@@ -101,6 +101,16 @@ async function portalFetch<T>(path: string, options: RequestInit = {}, token?: s
   return res.json() as Promise<T>
 }
 
+function isSafeHttpUrl(url?: string | null): boolean {
+  if (!url) return false
+  try {
+    const parsed = new URL(url)
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:'
+  } catch {
+    return false
+  }
+}
+
 function toLocalDateTimeInput(date: Date): string {
   const pad = (n: number) => String(n).padStart(2, '0')
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`
@@ -617,22 +627,22 @@ export default function App() {
 
                     <div className="mt-4 pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
-                        {reel.resourceUrl && (
+                        {isSafeHttpUrl(reel.resourceUrl) && (
                           <a
-                            href={reel.resourceUrl}
+                            href={reel.resourceUrl!}
                             target="_blank"
-                            rel="noreferrer"
+                            rel="noopener noreferrer"
                             className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 flex items-center gap-1"
                           >
                             <ExternalLink className="w-3.5 h-3.5" />
                             Open Resource
                           </a>
                         )}
-                        {reel.sourceUrl && (
+                        {isSafeHttpUrl(reel.sourceUrl) && (
                           <a
                             href={reel.sourceUrl}
                             target="_blank"
-                            rel="noreferrer"
+                            rel="noopener noreferrer"
                             className="px-3 py-1.5 rounded-lg border border-slate-200 text-slate-600 text-xs font-medium hover:bg-slate-50 flex items-center gap-1"
                           >
                             <ExternalLink className="w-3.5 h-3.5" />
@@ -808,8 +818,8 @@ export default function App() {
                             Deadline: {new Date(rem.deadlineAt).toLocaleString()}
                           </span>
                         )}
-                        {rem.actionUrl && (
-                          <a href={rem.actionUrl} target="_blank" rel="noreferrer" className="text-indigo-600 hover:underline flex items-center gap-1">
+                        {isSafeHttpUrl(rem.actionUrl) && (
+                          <a href={rem.actionUrl!} target="_blank" rel="noopener noreferrer" className="text-indigo-600 hover:underline flex items-center gap-1">
                             <ExternalLink className="w-3.5 h-3.5" />
                             Action Link
                           </a>

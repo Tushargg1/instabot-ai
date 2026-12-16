@@ -34,7 +34,7 @@ public class SecurityConfig {
             .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .authorizeHttpRequests(auth -> auth
                 .requestMatchers("/api/health").permitAll()
-                .requestMatchers("/api/auth/**").permitAll()
+                .requestMatchers("/api/auth/login", "/api/auth/register", "/api/auth/demo-login").permitAll()
                 .requestMatchers(HttpMethod.GET, "/api/webhooks/instagram").permitAll()
                 .requestMatchers(HttpMethod.POST, "/api/webhooks/instagram").permitAll()
                 .requestMatchers(HttpMethod.GET, "/api/instagram/oauth/callback").permitAll()
