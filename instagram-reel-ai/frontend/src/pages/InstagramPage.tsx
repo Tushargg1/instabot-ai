@@ -1,10 +1,15 @@
+import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useSearchParams } from 'react-router-dom'
+import { Copy, Check, ExternalLink } from 'lucide-react'
 import { apiClient } from '../api/client'
+
+const PUBLIC_PORTAL_URL = 'https://public-portal-ecru.vercel.app'
 
 export default function InstagramPage() {
   const queryClient = useQueryClient()
   const [searchParams, setSearchParams] = useSearchParams()
+  const [copiedPortal, setCopiedPortal] = useState(false)
   const oauthResult = searchParams.get('oauth')
   const oauthMessage = searchParams.get('message')
 
@@ -106,6 +111,46 @@ export default function InstagramPage() {
         )}
         {connectMutation.isError && <p className="text-red-600 text-sm mt-3">{(connectMutation.error as Error).message}</p>}
         {disconnectMutation.isError && <p className="text-red-600 text-sm mt-3">{(disconnectMutation.error as Error).message}</p>}
+      </div>
+
+      <div className="bg-gradient-to-r from-pink-50 via-purple-50 to-indigo-50 rounded-xl border border-pink-200 p-6 mb-6">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <h3 className="text-lg font-semibold text-gray-900">Public User Portal Link (Instagram DM Login)</h3>
+            <p className="text-sm text-gray-600 mt-1">
+              Share this link in your Instagram bio or DMs. Users sign in with their Instagram @username (verified via DM code) to view only their own Reels, saved links &amp; reminders.
+            </p>
+          </div>
+        </div>
+        <div className="mt-4 flex flex-wrap items-center gap-2">
+          <input
+            type="text"
+            readOnly
+            value={PUBLIC_PORTAL_URL}
+            className="flex-1 min-w-[240px] px-3 py-2 text-sm font-mono bg-white border border-pink-200 rounded-lg text-gray-800"
+          />
+          <button
+            type="button"
+            onClick={() => {
+              navigator.clipboard.writeText(PUBLIC_PORTAL_URL)
+              setCopiedPortal(true)
+              setTimeout(() => setCopiedPortal(false), 2000)
+            }}
+            className="px-3.5 py-2 rounded-lg bg-white border border-pink-200 text-gray-700 text-sm font-medium hover:bg-pink-50 flex items-center gap-1.5"
+          >
+            {copiedPortal ? <Check className="w-4 h-4 text-green-600" /> : <Copy className="w-4 h-4" />}
+            {copiedPortal ? 'Copied!' : 'Copy Link'}
+          </button>
+          <a
+            href={PUBLIC_PORTAL_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="px-4 py-2 rounded-lg bg-gradient-to-r from-pink-600 to-purple-600 text-white text-sm font-semibold hover:opacity-95 flex items-center gap-1.5"
+          >
+            <ExternalLink className="w-4 h-4" />
+            Open Portal
+          </a>
+        </div>
       </div>
 
       <div className="bg-blue-50 rounded-xl border border-blue-200 p-5 mb-6">
