@@ -100,6 +100,36 @@ public class PublicPortalAuthController {
         }
     }
 
+    @PostMapping("/login")
+    public ResponseEntity<?> loginWithPassword(
+            @RequestBody Map<String, String> body,
+            HttpServletRequest request,
+            HttpServletResponse response) {
+        if (isRateLimited(request)) {
+            return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+                    .body(Map.of("error", "Too many login attempts. Please wait a few minutes and try again."));
+        }
+        try {
+            String username = body != null ? body.get("username") : null;
+            String password = body != null ? body.get("password") : null;
+            var res = portalAuthService.loginWithPassword(username, password);
+            long maxAgeSec = Math.max(60L, appProperties.getJwt().getExpirationMs() / 1000L);
+            AuthCookieUtil.addAuthCookie(request, response, AuthCookieUtil.PORTAL_COOKIE_NAME, res.token(), maxAgeSec);
+            return ResponseEntity.ok(Map.of(
+                    "authenticated", true,
+                    "username", res.username(),
+                    "displayName", res.displayName() != null ? res.displayName() : res.username(),
+                    "profilePicUrl", res.profilePicUrl() != null ? res.profilePicUrl() : "",
+                    "igsid", res.igsid(),
+                    "role", "IG_USER"
+            ));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of("error", e.getMessage()));
+        } catch (IllegalStateException e) {
+            return ResponseEntity.status(422).body(Map.of("error", e.getMessage()));
+        }
+    }
+
     @PostMapping("/logout")
     public ResponseEntity<?> logout(HttpServletRequest request, HttpServletResponse response) {
         AuthCookieUtil.clearAuthCookie(request, response, AuthCookieUtil.PORTAL_COOKIE_NAME);

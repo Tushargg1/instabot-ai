@@ -5,10 +5,13 @@ import {
   Calendar,
   CheckCircle2,
   Clock,
+  Eye,
+  EyeOff,
   ExternalLink,
   Film,
   Instagram,
   KeyRound,
+  Lock,
   LogOut,
   Play,
   Plus,
@@ -22,6 +25,7 @@ import { CardSkeletonGrid, InlineSpinner, Loader } from './components/Loader'
 
 const AUTH_STEP_KEY = 'portal_auth_step'
 const AUTH_USER_KEY = 'portal_auth_username'
+const AUTH_MODE_KEY = 'portal_auth_mode'
 
 function getTabFromUrl(): 'reels' | 'reminders' {
   const path = window.location.pathname.toLowerCase()
@@ -40,6 +44,8 @@ interface PortalUser {
   totalReels: number
   pendingReminders: number
   sentReminders: number
+  hasPassword?: boolean
+  canSetPasswordWithoutCurrent?: boolean
 }
 
 interface PortalReel {
@@ -164,14 +170,35 @@ export default function App() {
   const [checkingSession, setCheckingSession] = useState(true)
 
   // Auth flow states (persisted across refresh while waiting for DM code)
+  const [loginMode, setLoginModeState] = useState<'dm' | 'password'>(() => {
+    if (sessionStorage.getItem(AUTH_STEP_KEY) === 'otp') return 'dm'
+    return sessionStorage.getItem(AUTH_MODE_KEY) === 'password' ? 'password' : 'dm'
+  })
   const [step, setStep] = useState<'username' | 'otp'>(() =>
     sessionStorage.getItem(AUTH_STEP_KEY) === 'otp' ? 'otp' : 'username'
   )
   const [igUsername, setIgUsername] = useState(() => sessionStorage.getItem(AUTH_USER_KEY) || '')
+  const [password, setPassword] = useState('')
+  const [showPassword, setShowPassword] = useState(false)
   const [otpCode, setOtpCode] = useState('')
   const [authMessage, setAuthMessage] = useState('')
   const [authError, setAuthError] = useState('')
   const [authLoading, setAuthLoading] = useState(false)
+
+  const setLoginMode = (mode: 'dm' | 'password') => {
+    setLoginModeState(mode)
+    sessionStorage.setItem(AUTH_MODE_KEY, mode)
+    setAuthError('')
+    setAuthMessage('')
+  }
+
+  // Password management modal states
+  const [showPasswordModal, setShowPasswordModal] = useState(false)
+  const [currentPassword, setCurrentPassword] = useState('')
+  const [newPassword, setNewPassword] = useState('')
+  const [confirmPassword, setConfirmPassword] = useState('')
+  const [passwordError, setPasswordError] = useState('')
+  const [savingPassword, setSavingPassword] = useState(false)
 
   // Dashboard states
   const [user, setUser] = useState<PortalUser | null>(null)
@@ -277,6 +304,61 @@ export default function App() {
       setAuthError(err instanceof Error ? err.message : 'Invalid verification code')
     } finally {
       setAuthLoading(false)
+    }
+  }
+
+  const handlePasswordLogin = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setAuthError('')
+    setAuthMessage('')
+    setAuthLoading(true)
+    try {
+      await portalFetch<{ authenticated?: boolean }>('/public/portal-auth/login', {
+        method: 'POST',
+        body: JSON.stringify({ username: igUsername, password }),
+      })
+      sessionStorage.removeItem(AUTH_STEP_KEY)
+      sessionStorage.removeItem(AUTH_USER_KEY)
+      setPassword('')
+      setAuthenticated(true)
+      await loadPortalData()
+    } catch (err: unknown) {
+      setAuthError(err instanceof Error ? err.message : 'Invalid username or password')
+    } finally {
+      setAuthLoading(false)
+    }
+  }
+
+  const handleSavePassword = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setPasswordError('')
+    if (newPassword.length < 8) {
+      setPasswordError('Password must be at least 8 characters long.')
+      return
+    }
+    if (newPassword !== confirmPassword) {
+      setPasswordError('Passwords do not match.')
+      return
+    }
+    setSavingPassword(true)
+    try {
+      await portalFetch('/portal/password', {
+        method: 'POST',
+        body: JSON.stringify({
+          currentPassword: currentPassword || undefined,
+          newPassword,
+        }),
+      })
+      setShowPasswordModal(false)
+      setCurrentPassword('')
+      setNewPassword('')
+      setConfirmPassword('')
+      setRemFeedback('Password saved! You can now sign in with your Instagram username and password anytime.')
+      await loadPortalData()
+    } catch (err: unknown) {
+      setPasswordError(err instanceof Error ? err.message : 'Could not update password')
+    } finally {
+      setSavingPassword(false)
     }
   }
 
@@ -415,13 +497,49 @@ export default function App() {
             </div>
             <h1 className="text-2xl font-bold text-gray-900">Your Personal Reel Vault</h1>
             <p className="text-sm text-gray-600 mt-1">
-              Sign in securely with your Instagram username — we&apos;ll send your one-time login code directly to your Instagram DM.
+              Sign in with your password or verify once via Instagram DM code.
             </p>
+          </div>
+
+          <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-100 mb-5" role="tablist">
+            <button
+              type="button"
+              onClick={() => setLoginMode('password')}
+              className={`py-2 px-3 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition ${
+                loginMode === 'password'
+                  ? 'bg-white text-slate-900 shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Lock className="w-3.5 h-3.5" />
+              Password
+            </button>
+            <button
+              type="button"
+              onClick={() => setLoginMode('dm')}
+              className={`py-2 px-3 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition ${
+                loginMode === 'dm'
+                  ? 'bg-white text-slate-900 shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Send className="w-3.5 h-3.5" />
+              Instagram DM Code
+            </button>
           </div>
 
           {authError && (
             <div className="mb-4 p-3.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-sm space-y-2.5">
               <p>{authError}</p>
+              {authError.toLowerCase().includes('dm code') && loginMode === 'password' && (
+                <button
+                  type="button"
+                  onClick={() => setLoginMode('dm')}
+                  className="px-3 py-1.5 rounded-lg bg-white border border-red-200 text-red-700 text-xs font-semibold hover:bg-red-100"
+                >
+                  Sign in with Instagram DM Code →
+                </button>
+              )}
               {authError.toLowerCase().includes('24 hours') && (
                 <div className="flex flex-wrap gap-2 pt-1">
                   <a
@@ -457,7 +575,69 @@ export default function App() {
             </div>
           )}
 
-          {step === 'username' ? (
+          {loginMode === 'password' ? (
+            <form onSubmit={handlePasswordLogin} className="space-y-4">
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  Instagram Username
+                </label>
+                <div className="relative">
+                  <span className="absolute left-3.5 top-2.5 text-gray-400 font-medium">@</span>
+                  <input
+                    type="text"
+                    value={igUsername}
+                    onChange={e => setIgUsername(e.target.value)}
+                    placeholder="your_insta_handle"
+                    className="w-full pl-8 pr-4 py-2.5 border border-gray-300 rounded-xl focus:ring-2 focus:ring-pink-500 focus:border-pink-500 outline-none"
+                    required
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  Password
+                </label>
+                <div className="relative">
+                  <Lock className="w-4 h-4 text-gray-400 absolute left-3.5 top-3" />
+                  <input
+                    type={showPassword ? 'text' : 'password'}
+                    value={password}
+                    onChange={e => setPassword(e.target.value)}
+                    placeholder="Enter your password"
+                    className="w-full pl-10 pr-10 py-2.5 border border-gray-300 rounded-xl focus:ring-2 focus:ring-pink-500 focus:border-pink-500 outline-none"
+                    required
+                    minLength={8}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword(v => !v)}
+                    className="absolute right-3 top-2.5 text-gray-400 hover:text-gray-600"
+                    aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  >
+                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                disabled={authLoading}
+                className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-pink-600 to-purple-600 text-white font-semibold hover:opacity-95 disabled:opacity-50 flex items-center justify-center gap-2 transition"
+              >
+                {authLoading ? <InlineSpinner className="w-4 h-4" /> : <Lock className="w-4 h-4" />}
+                {authLoading ? 'Signing In...' : 'Sign In with Password'}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setLoginMode('dm')}
+                className="w-full text-xs text-gray-500 hover:text-gray-800 py-1"
+              >
+                First time or forgot password? Sign in with Instagram DM Code →
+              </button>
+            </form>
+          ) : step === 'username' ? (
             <form onSubmit={handleRequestOtp} className="space-y-4">
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">
@@ -582,6 +762,20 @@ export default function App() {
               <RefreshCw className={`w-4 h-4 ${loadingData ? 'animate-spin' : ''}`} />
             </button>
             <button
+              onClick={() => {
+                setPasswordError('')
+                setCurrentPassword('')
+                setNewPassword('')
+                setConfirmPassword('')
+                setShowPasswordModal(true)
+              }}
+              className="px-3 py-2 rounded-xl border border-slate-200 text-slate-700 text-sm hover:bg-slate-100 flex items-center gap-1.5"
+              title={user?.hasPassword ? 'Change Password' : 'Set a Login Password'}
+            >
+              <Lock className="w-4 h-4" />
+              <span className="hidden sm:inline">{user?.hasPassword ? 'Password' : 'Set Password'}</span>
+            </button>
+            <button
               onClick={handleLogout}
               className="px-3 py-2 rounded-xl border border-slate-200 text-slate-600 text-sm hover:bg-slate-100 flex items-center gap-1.5"
             >
@@ -602,6 +796,26 @@ export default function App() {
           <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm flex items-center justify-between">
             <span>{remFeedback}</span>
             <button onClick={() => setRemFeedback('')} className="text-xs underline ml-4">Dismiss</button>
+          </div>
+        )}
+        {user && !user.hasPassword && (
+          <div className="p-3.5 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-900 text-sm flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <Lock className="w-4 h-4 text-indigo-600 shrink-0" />
+              <span>Set a password so you can log in anytime without waiting for a DM verification code.</span>
+            </div>
+            <button
+              onClick={() => {
+                setPasswordError('')
+                setCurrentPassword('')
+                setNewPassword('')
+                setConfirmPassword('')
+                setShowPasswordModal(true)
+              }}
+              className="px-3 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-semibold hover:bg-indigo-700"
+            >
+              Set Password
+            </button>
           </div>
         )}
 
@@ -996,6 +1210,104 @@ export default function App() {
           </div>
         )}
       </main>
+
+      {showPasswordModal && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="max-w-md w-full bg-white rounded-2xl shadow-xl border border-slate-200 p-6 space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="text-lg font-bold text-slate-900 flex items-center gap-2">
+                <Lock className="w-5 h-5 text-indigo-600" />
+                {user?.hasPassword ? 'Update Login Password' : 'Set Login Password'}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setShowPasswordModal(false)}
+                className="text-sm text-slate-500 hover:text-slate-800"
+              >
+                Close
+              </button>
+            </div>
+
+            {user?.canSetPasswordWithoutCurrent && user?.hasPassword && (
+              <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs">
+                Verified via Instagram DM — you can set a new password directly.
+              </div>
+            )}
+
+            {passwordError && (
+              <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-sm">
+                {passwordError}
+              </div>
+            )}
+
+            <form onSubmit={handleSavePassword} className="space-y-3.5">
+              {user?.hasPassword && !user?.canSetPasswordWithoutCurrent && (
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">
+                    Current Password
+                  </label>
+                  <input
+                    type="password"
+                    value={currentPassword}
+                    onChange={e => setCurrentPassword(e.target.value)}
+                    placeholder="Enter current password"
+                    className="w-full px-3.5 py-2 border border-slate-300 rounded-xl text-sm focus:ring-2 focus:ring-indigo-500 outline-none"
+                    required
+                  />
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">
+                  New Password (min 8 characters)
+                </label>
+                <input
+                  type="password"
+                  value={newPassword}
+                  onChange={e => setNewPassword(e.target.value)}
+                  placeholder="Create a strong password"
+                  className="w-full px-3.5 py-2 border border-slate-300 rounded-xl text-sm focus:ring-2 focus:ring-indigo-500 outline-none"
+                  required
+                  minLength={8}
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">
+                  Confirm New Password
+                </label>
+                <input
+                  type="password"
+                  value={confirmPassword}
+                  onChange={e => setConfirmPassword(e.target.value)}
+                  placeholder="Re-enter new password"
+                  className="w-full px-3.5 py-2 border border-slate-300 rounded-xl text-sm focus:ring-2 focus:ring-indigo-500 outline-none"
+                  required
+                  minLength={8}
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowPasswordModal(false)}
+                  className="px-4 py-2 rounded-xl border border-slate-200 text-slate-600 text-sm hover:bg-slate-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingPassword}
+                  className="px-4 py-2 rounded-xl bg-indigo-600 text-white text-sm font-semibold hover:bg-indigo-700 disabled:opacity-50 flex items-center gap-2"
+                >
+                  {savingPassword && <InlineSpinner className="w-4 h-4" />}
+                  {savingPassword ? 'Saving...' : 'Save Password'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

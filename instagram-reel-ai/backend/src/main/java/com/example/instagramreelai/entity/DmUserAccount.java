@@ -33,6 +33,12 @@ public class DmUserAccount {
     @Column(name = "profile_pic_url", columnDefinition = "TEXT")
     private String profilePicUrl;
 
+    @Column(name = "password_hash", length = 200)
+    private String passwordHash;
+
+    @Column(name = "last_otp_verified_at")
+    private Instant lastOtpVerifiedAt;
+
     @Column(name = "last_login_at")
     private Instant lastLoginAt;
 

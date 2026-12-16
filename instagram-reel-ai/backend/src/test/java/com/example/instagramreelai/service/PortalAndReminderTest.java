@@ -134,4 +134,55 @@ class PortalAndReminderTest {
         assertEquals("https://i.ytimg.com/vi/abc123XYZ/hqdefault.jpg",
                 ReelThumbnailService.resolveThumbnailFetchUrl(ytShort));
     }
+
+    @Test
+    void portalPasswordLoginAndSetupWorkSecurely() {
+        AppProperties props = new AppProperties();
+        props.getJwt().setSecret("super-secret-test-key-with-at-least-32-characters-123456");
+        props.getJwt().setExpirationMs(3600_000L);
+        JwtTokenProvider jwt = new JwtTokenProvider(props);
+        jwt.init();
+
+        DmUserAccountRepository accountRepo = mock(DmUserAccountRepository.class);
+        var encoder = new org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder();
+        DmUserAccount account = DmUserAccount.builder()
+                .igsid("1533223205231035")
+                .instagramUsername("tushrr.x")
+                .displayName("Tushar")
+                .build();
+        org.mockito.Mockito.when(accountRepo.findByIgsid("1533223205231035")).thenReturn(java.util.Optional.of(account));
+        org.mockito.Mockito.when(accountRepo.findByInstagramUsernameIgnoreCase("tushrr.x")).thenReturn(java.util.Optional.of(account));
+        org.mockito.Mockito.when(accountRepo.save(org.mockito.ArgumentMatchers.any(DmUserAccount.class)))
+                .thenAnswer(inv -> inv.getArgument(0));
+
+        PortalAuthService service = new PortalAuthService(
+                accountRepo,
+                mock(DmAuthChallengeRepository.class),
+                mock(ReelRequestRepository.class),
+                mock(WebhookEventRepository.class),
+                mock(InstagramAccountRepository.class),
+                mock(InstagramUserProfileService.class),
+                mock(com.example.instagramreelai.instagram.InstagramClient.class),
+                mock(EncryptionService.class),
+                props,
+                jwt,
+                encoder,
+                new ObjectMapper()
+        );
+
+        assertThrows(IllegalStateException.class, () -> service.loginWithPassword("tushrr.x", "StrongPass123"));
+
+        service.setOrChangePassword("1533223205231035", null, "StrongPass123");
+        assertNotNull(account.getPasswordHash());
+        assertFalse(service.canSetPasswordWithoutCurrent(account));
+
+        assertThrows(IllegalArgumentException.class, () -> service.loginWithPassword("tushrr.x", "WrongPass"));
+        var auth = service.loginWithPassword("@tushrr.x", "StrongPass123");
+        assertTrue(jwt.validateToken(auth.token()));
+        assertEquals("IG_USER", jwt.getRoleFromToken(auth.token()));
+
+        assertThrows(IllegalArgumentException.class, () -> service.setOrChangePassword("1533223205231035", "WrongOld", "NewPass12345"));
+        service.setOrChangePassword("1533223205231035", "StrongPass123", "NewPass12345");
+        assertTrue(jwt.validateToken(service.loginWithPassword("tushrr.x", "NewPass12345").token()));
+    }
 }

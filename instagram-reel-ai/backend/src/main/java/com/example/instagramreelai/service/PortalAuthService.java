@@ -12,6 +12,7 @@ import com.example.instagramreelai.security.JwtTokenProvider;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -46,6 +47,7 @@ public class PortalAuthService {
     private final EncryptionService encryptionService;
     private final AppProperties appProperties;
     private final JwtTokenProvider jwtTokenProvider;
+    private final PasswordEncoder passwordEncoder;
     private final ObjectMapper objectMapper;
 
     public static String normalizeUsername(String raw) {
@@ -266,6 +268,7 @@ public class PortalAuthService {
                         .instagramUsername(cleanUsername)
                         .build());
         account.setLastLoginAt(Instant.now());
+        account.setLastOtpVerifiedAt(Instant.now());
         if (account.getInstagramUsername() == null || account.getInstagramUsername().isBlank()) {
             account.setInstagramUsername(cleanUsername);
         }
@@ -279,6 +282,75 @@ public class PortalAuthService {
                 account.getProfilePicUrl(),
                 account.getIgsid()
         );
+    }
+
+    /**
+     * Authenticates an Instagram portal user with their Instagram username and password.
+     */
+    @Transactional
+    public PortalAuthResult loginWithPassword(String rawUsername, String rawPassword) {
+        String cleanUsername = normalizeUsername(rawUsername);
+        if (cleanUsername.isBlank() || rawPassword == null || rawPassword.isBlank()) {
+            throw new IllegalArgumentException("Instagram username and password are required.");
+        }
+
+        DmUserAccount account = resolveAccountByUsername(cleanUsername)
+                .orElseThrow(() -> new IllegalStateException(
+                        "We couldn't find an account for @" + cleanUsername + " yet. Send 'hi' to @unireelverse.in on Instagram or sign in with an Instagram DM Code first."));
+
+        if (account.getPasswordHash() == null || account.getPasswordHash().isBlank()) {
+            throw new IllegalStateException(
+                    "No password is set for @" + cleanUsername + " yet. Sign in with an Instagram DM Code once to set your password!");
+        }
+
+        if (!passwordEncoder.matches(rawPassword, account.getPasswordHash())) {
+            throw new IllegalArgumentException("Invalid Instagram username or password.");
+        }
+
+        account.setLastLoginAt(Instant.now());
+        String resolvedUsername = account.getInstagramUsername() != null && !account.getInstagramUsername().isBlank()
+                ? account.getInstagramUsername()
+                : cleanUsername;
+        userAccountRepository.save(account);
+
+        String token = jwtTokenProvider.generatePortalUserToken(account.getIgsid(), resolvedUsername);
+        return new PortalAuthResult(
+                token,
+                resolvedUsername,
+                account.getDisplayName(),
+                account.getProfilePicUrl(),
+                account.getIgsid()
+        );
+    }
+
+    public boolean canSetPasswordWithoutCurrent(DmUserAccount account) {
+        if (account.getPasswordHash() == null || account.getPasswordHash().isBlank()) {
+            return true;
+        }
+        return account.getLastOtpVerifiedAt() != null
+                && Instant.now().isBefore(account.getLastOtpVerifiedAt().plus(15, ChronoUnit.MINUTES));
+    }
+
+    /**
+     * Sets a portal user's first password, resets it shortly after DM OTP verification,
+     * or updates an existing password after verifying the current password.
+     */
+    @Transactional
+    public void setOrChangePassword(String igsid, String currentPassword, String newPassword) {
+        if (newPassword == null || newPassword.length() < 8 || newPassword.length() > 128) {
+            throw new IllegalArgumentException("Password must be between 8 and 128 characters.");
+        }
+        DmUserAccount account = getOrCreateByIgsid(igsid);
+        if (!canSetPasswordWithoutCurrent(account)) {
+            if (currentPassword == null || currentPassword.isBlank()
+                    || !passwordEncoder.matches(currentPassword, account.getPasswordHash())) {
+                throw new IllegalArgumentException("Current password is incorrect.");
+            }
+        }
+        account.setPasswordHash(passwordEncoder.encode(newPassword));
+        account.setLastOtpVerifiedAt(null);
+        userAccountRepository.save(account);
+        log.info("Updated portal password for @{} (igsid={})", account.getInstagramUsername(), igsid);
     }
 
     public String resolveBotAccountId() {

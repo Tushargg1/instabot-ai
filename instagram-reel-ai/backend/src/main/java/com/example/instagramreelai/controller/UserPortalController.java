@@ -55,15 +55,32 @@ public class UserPortalController {
         long pendingReminders = userReminderRepository.countByIgsidAndStatus(igsid, "PENDING");
         long sentReminders = userReminderRepository.countByIgsidAndStatus(igsid, "SENT");
 
-        return ResponseEntity.ok(Map.of(
-                "igsid", igsid,
-                "username", account.getInstagramUsername() != null ? account.getInstagramUsername() : auth.getName(),
-                "displayName", account.getDisplayName() != null ? account.getDisplayName() : auth.getName(),
-                "profilePicUrl", account.getProfilePicUrl() != null ? account.getProfilePicUrl() : "",
-                "totalReels", uniqueReels,
-                "pendingReminders", pendingReminders,
-                "sentReminders", sentReminders
-        ));
+        Map<String, Object> profile = new LinkedHashMap<>();
+        profile.put("igsid", igsid);
+        profile.put("username", account.getInstagramUsername() != null ? account.getInstagramUsername() : auth.getName());
+        profile.put("displayName", account.getDisplayName() != null ? account.getDisplayName() : auth.getName());
+        profile.put("profilePicUrl", account.getProfilePicUrl() != null ? account.getProfilePicUrl() : "");
+        profile.put("totalReels", uniqueReels);
+        profile.put("pendingReminders", pendingReminders);
+        profile.put("sentReminders", sentReminders);
+        profile.put("hasPassword", account.getPasswordHash() != null && !account.getPasswordHash().isBlank());
+        profile.put("canSetPasswordWithoutCurrent", portalAuthService.canSetPasswordWithoutCurrent(account));
+        return ResponseEntity.ok(profile);
+    }
+
+    @PostMapping("/password")
+    public ResponseEntity<?> updatePassword(
+            @RequestBody Map<String, String> body,
+            Authentication auth) {
+        try {
+            String igsid = requireIgsid(auth);
+            String currentPassword = body != null ? body.get("currentPassword") : null;
+            String newPassword = body != null ? body.get("newPassword") : null;
+            portalAuthService.setOrChangePassword(igsid, currentPassword, newPassword);
+            return ResponseEntity.ok(Map.of("status", "PASSWORD_UPDATED", "hasPassword", true));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
+        }
     }
 
     @GetMapping("/reels")
