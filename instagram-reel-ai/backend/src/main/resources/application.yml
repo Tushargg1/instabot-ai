@@ -38,7 +38,7 @@ spring:
 
 app:
   jwt:
-    secret: ${JWT_SECRET:change_me_to_a_long_random_secret}
+    secret: ${JWT_SECRET:}
     expiration-ms: ${JWT_EXPIRATION_MS:2592000000}
 
   openai:
@@ -71,8 +71,8 @@ app:
     allowed-origins: ${FRONTEND_ORIGIN:http://localhost:5173}
 
   admin:
-    username: ${ADMIN_USERNAME:admin}
-    password: ${ADMIN_PASSWORD:admin123}
+    username: ${ADMIN_USERNAME:}
+    password: ${ADMIN_PASSWORD:}
 
   cache:
     reel-ttl: ${REEL_CACHE_TTL:PT24H}

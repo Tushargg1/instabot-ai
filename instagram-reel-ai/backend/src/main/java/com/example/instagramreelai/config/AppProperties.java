@@ -63,7 +63,7 @@ public class AppProperties {
 
     @Getter @Setter
     public static class Admin {
-        private String username = "admin";
-        private String password = "admin123";
+        private String username = "";
+        private String password = "";
     }
 }

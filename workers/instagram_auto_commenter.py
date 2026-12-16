@@ -890,16 +890,19 @@ if __name__ == "__main__":
     if args.login:
         login_flow()
     else:
-        # Fetch fresh admin token if default is passed
-        token = args.token
+        # Fetch fresh admin token from WORKER_AUTH_TOKEN or ADMIN_USERNAME/ADMIN_PASSWORD env vars
+        token = (os.getenv("WORKER_AUTH_TOKEN") or "").strip() or args.token
         if token == "admin_token_jwt":
-            try:
-                login_data = json.dumps({"username": "admin", "password": "admin123"}).encode()
-                req = urllib.request.Request(f"{args.server.rstrip('/')}/api/auth/login", data=login_data, headers={"Content-Type": "application/json"})
-                with urllib.request.urlopen(req, timeout=10) as res:
-                    token = json.loads(res.read().decode())["token"]
-            except Exception as e:
-                log.warning("Could not auto-login to backend: %s", e)
+            env_user = (os.getenv("ADMIN_USERNAME") or "").strip()
+            env_pass = (os.getenv("ADMIN_PASSWORD") or "").strip()
+            if env_user and env_pass:
+                try:
+                    login_data = json.dumps({"username": env_user, "password": env_pass}).encode()
+                    req = urllib.request.Request(f"{args.server.rstrip('/')}/api/auth/login", data=login_data, headers={"Content-Type": "application/json"})
+                    with urllib.request.urlopen(req, timeout=10) as res:
+                        token = json.loads(res.read().decode())["token"]
+                except Exception as e:
+                    log.warning("Could not auto-login to backend: %s", e)
 
         client = BackendClient(args.server, token)
         run_worker_loop(client, headless=(not args.headed), poll_interval=args.interval)

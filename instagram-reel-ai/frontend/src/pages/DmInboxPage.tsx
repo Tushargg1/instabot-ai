@@ -333,7 +333,8 @@ export default function DmInboxPage() {
                 <p className="text-[11px] text-gray-500">Please re-login to restore your DM conversations.</p>
                 <button
                   onClick={() => {
-                    apiClient.setToken(null)
+                    apiClient.logoutSession().catch(() => {})
+                    window.dispatchEvent(new Event('auth:expired'))
                     window.location.href = '/'
                   }}
                   className="px-3.5 py-1.5 text-xs font-semibold text-white bg-blue-600 rounded-lg hover:bg-blue-700 shadow-2xs"

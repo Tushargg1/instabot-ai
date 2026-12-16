@@ -29,10 +29,11 @@ public class UserSettingsService {
     public static final String INSTAGRAM_ACCOUNT_ID = "instagram_account_id";
     public static final String INSTAGRAM_WEBHOOK_VERIFY_TOKEN = "instagram_webhook_verify_token";
     public static final String WORKER_IG_SESSIONID = "worker_ig_sessionid";
+    public static final String SYSTEM_JWT_SECRET = "system_jwt_signing_secret";
 
     // Sensitive keys that get encrypted
     private static final Set<String> SENSITIVE_KEYS = Set.of(
-            OPENAI_API_KEY, INSTAGRAM_APP_SECRET, INSTAGRAM_ACCESS_TOKEN, WORKER_IG_SESSIONID
+            OPENAI_API_KEY, INSTAGRAM_APP_SECRET, INSTAGRAM_ACCESS_TOKEN, WORKER_IG_SESSIONID, SYSTEM_JWT_SECRET
     );
 
     private final UserSettingRepository settingRepository;

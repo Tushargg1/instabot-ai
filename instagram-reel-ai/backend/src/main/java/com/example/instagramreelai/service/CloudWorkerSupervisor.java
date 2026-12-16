@@ -1,6 +1,9 @@
 package com.example.instagramreelai.service;
 
 import com.example.instagramreelai.config.AppProperties;
+import com.example.instagramreelai.entity.AppUser;
+import com.example.instagramreelai.repository.AppUserRepository;
+import com.example.instagramreelai.security.JwtTokenProvider;
 import jakarta.annotation.PreDestroy;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -33,6 +36,8 @@ public class CloudWorkerSupervisor {
 
     private final Environment environment;
     private final AppProperties appProperties;
+    private final AppUserRepository userRepository;
+    private final JwtTokenProvider jwtTokenProvider;
 
     private final ConcurrentLinkedDeque<String> recentLogs = new ConcurrentLinkedDeque<>();
     private volatile Process workerProcess;
@@ -73,14 +78,19 @@ public class CloudWorkerSupervisor {
             }
             String backendUrl = "http://127.0.0.1:" + port;
 
+            String adminSubject = userRepository.findFirstByRoleOrderByCreatedAtAsc("ADMIN")
+                    .map(AppUser::getUsername)
+                    .orElse("internal-worker");
+            String workerJwt = jwtTokenProvider.generateToken(adminSubject, "ADMIN");
+
             ProcessBuilder pb = new ProcessBuilder(
                     VENV_PYTHON, "-u", WORKER_SCRIPT,
                     "--server", backendUrl,
+                    "--token", workerJwt,
                     "--interval", "20"
             );
             pb.redirectErrorStream(true);
-            pb.environment().put("ADMIN_USERNAME", appProperties.getAdmin().getUsername());
-            pb.environment().put("ADMIN_PASSWORD", appProperties.getAdmin().getPassword());
+            pb.environment().put("WORKER_AUTH_TOKEN", workerJwt);
             pb.environment().put("PYTHONUNBUFFERED", "1");
 
             Process proc = pb.start();

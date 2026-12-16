@@ -26,23 +26,29 @@ public class AdminBootstrap {
     @Bean
     public ApplicationRunner bootstrapAdmin() {
         return args -> {
-            String username = appProperties.getAdmin().getUsername();
-            AppUser admin = userRepository.findByUsername(username).orElse(null);
+            AppUser admin = userRepository.findFirstByRoleOrderByCreatedAtAsc("ADMIN").orElse(null);
+
             if (admin == null) {
-                admin = AppUser.builder()
-                        .username(username)
-                        .passwordHash(passwordEncoder.encode(appProperties.getAdmin().getPassword()))
-                        .role("ADMIN")
-                        .active(true)
-                        .build();
-                admin = userRepository.save(admin);
-                log.info("Bootstrap admin user '{}' created", username);
+                String username = appProperties.getAdmin().getUsername();
+                String password = appProperties.getAdmin().getPassword();
+                if (username != null && !username.isBlank() && password != null && !password.isBlank()) {
+                    admin = AppUser.builder()
+                            .username(username.trim())
+                            .email(username.contains("@") ? username.trim() : null)
+                            .passwordHash(passwordEncoder.encode(password))
+                            .role("ADMIN")
+                            .active(true)
+                            .build();
+                    admin = userRepository.save(admin);
+                    log.info("Bootstrap admin user '{}' created from environment configuration", username);
+                } else {
+                    log.warn("No ADMIN user found and ADMIN_USERNAME/ADMIN_PASSWORD env vars are unset.");
+                }
             } else {
-                // Re-hash if stored hash uses $2b$ (Node bcrypt) instead of $2a$ (Java bcrypt)
                 String currentHash = admin.getPasswordHash();
-                if (currentHash != null && currentHash.startsWith("$2b$")) {
-                    String newHash = passwordEncoder.encode(appProperties.getAdmin().getPassword());
-                    admin.setPasswordHash(newHash);
+                String envPassword = appProperties.getAdmin().getPassword();
+                if (currentHash != null && currentHash.startsWith("$2b$") && envPassword != null && !envPassword.isBlank()) {
+                    admin.setPasswordHash(passwordEncoder.encode(envPassword));
                     admin = userRepository.save(admin);
                     log.info("Re-hashed admin password from $2b$ to $2a$ format");
                 }
@@ -51,7 +57,7 @@ public class AdminBootstrap {
             // Bootstrap configured Instagram account from environment if provided
             String accountId = appProperties.getInstagram().getAccountId();
             String token = appProperties.getInstagram().getAccessToken();
-            if (accountId != null && !accountId.isBlank() && token != null && !token.isBlank()) {
+            if (admin != null && accountId != null && !accountId.isBlank() && token != null && !token.isBlank()) {
                 InstagramAccount account = accountRepository.findByInstagramAccountId(accountId)
                         .orElseGet(InstagramAccount::new);
                 account.setInstagramAccountId(accountId);

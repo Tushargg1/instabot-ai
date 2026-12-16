@@ -5,12 +5,17 @@ import com.example.instagramreelai.dto.AuthResponse;
 import com.example.instagramreelai.dto.RegisterRequest;
 import com.example.instagramreelai.entity.AppUser;
 import com.example.instagramreelai.repository.AppUserRepository;
+import com.example.instagramreelai.config.AppProperties;
+import com.example.instagramreelai.security.AuthCookieUtil;
 import com.example.instagramreelai.security.JwtTokenProvider;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.Authentication;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.web.bind.annotation.*;
 
@@ -25,16 +30,22 @@ public class AuthController {
     private final AppUserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
     private final JwtTokenProvider jwtTokenProvider;
+    private final AppProperties appProperties;
 
     @PostMapping("/login")
-    public ResponseEntity<?> login(@Valid @RequestBody AuthRequest request) {
+    public ResponseEntity<?> login(
+            @Valid @RequestBody AuthRequest request,
+            HttpServletRequest httpReq,
+            HttpServletResponse httpRes) {
         try {
-            log.info("Login attempt for user: {}", request.getUsername());
-            AppUser user = userRepository.findByUsername(request.getUsername())
+            String loginId = request.getUsername() != null ? request.getUsername().trim() : "";
+            log.info("Login attempt for user: {}", loginId);
+            AppUser user = userRepository.findByUsernameIgnoreCase(loginId)
+                    .or(() -> userRepository.findByEmailIgnoreCase(loginId))
                     .orElse(null);
 
             if (user == null || !passwordEncoder.matches(request.getPassword(), user.getPasswordHash())) {
-                log.warn("Login failed: invalid credentials for user '{}'", request.getUsername());
+                log.warn("Login failed: invalid credentials for user '{}'", loginId);
                 return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
             }
 
@@ -43,6 +54,8 @@ public class AuthController {
             }
 
             String token = jwtTokenProvider.generateToken(user.getUsername(), user.getRole());
+            long maxAgeSec = Math.max(60L, appProperties.getJwt().getExpirationMs() / 1000L);
+            AuthCookieUtil.addAuthCookie(httpReq, httpRes, AuthCookieUtil.ADMIN_COOKIE_NAME, token, maxAgeSec);
             log.info("Login successful for user: {}", user.getUsername());
             return ResponseEntity.ok(new AuthResponse(token, user.getUsername(), user.getRole()));
         } catch (Exception e) {
@@ -52,15 +65,43 @@ public class AuthController {
         }
     }
 
+    @PostMapping("/logout")
+    public ResponseEntity<?> logout(HttpServletRequest httpReq, HttpServletResponse httpRes) {
+        AuthCookieUtil.clearAuthCookie(httpReq, httpRes, AuthCookieUtil.ADMIN_COOKIE_NAME);
+        return ResponseEntity.ok(Map.of("status", "LOGGED_OUT"));
+    }
+
+    @GetMapping("/me")
+    public ResponseEntity<?> me(Authentication auth) {
+        if (auth == null || !auth.isAuthenticated()) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        String role = auth.getAuthorities().stream()
+                .map(a -> a.getAuthority().replaceFirst("^ROLE_", ""))
+                .findFirst()
+                .orElse("USER");
+        if ("IG_USER".equals(role)) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        return ResponseEntity.ok(Map.of(
+                "authenticated", true,
+                "username", auth.getName(),
+                "role", role
+        ));
+    }
+
     @PostMapping("/register")
-    public ResponseEntity<?> register(@Valid @RequestBody RegisterRequest request) {
+    public ResponseEntity<?> register(
+            @Valid @RequestBody RegisterRequest request,
+            HttpServletRequest httpReq,
+            HttpServletResponse httpRes) {
         try {
             boolean allowPublicReg = Boolean.parseBoolean(System.getenv().getOrDefault("ALLOW_PUBLIC_REGISTRATION", "false"));
             if (!allowPublicReg && userRepository.count() > 0) {
                 return ResponseEntity.status(HttpStatus.FORBIDDEN)
                         .body(Map.of("error", "Public registration is disabled. Please sign in with an existing account or use the Instagram User Portal."));
             }
-            if (userRepository.existsByUsername(request.getUsername())) {
+            if (userRepository.existsByUsernameIgnoreCase(request.getUsername())) {
                 return ResponseEntity.badRequest().body(Map.of("error", "Username already taken"));
             }
 
@@ -75,6 +116,8 @@ public class AuthController {
             userRepository.save(user);
 
             String token = jwtTokenProvider.generateToken(user.getUsername(), user.getRole());
+            long maxAgeSec = Math.max(60L, appProperties.getJwt().getExpirationMs() / 1000L);
+            AuthCookieUtil.addAuthCookie(httpReq, httpRes, AuthCookieUtil.ADMIN_COOKIE_NAME, token, maxAgeSec);
             return ResponseEntity.status(HttpStatus.CREATED)
                     .body(new AuthResponse(token, user.getUsername(), user.getRole()));
         } catch (Exception e) {

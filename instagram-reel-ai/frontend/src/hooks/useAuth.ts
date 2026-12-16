@@ -2,27 +2,51 @@ import { useState, useCallback, useEffect } from 'react'
 import { apiClient } from '../api/client'
 
 export function useAuth() {
-  const [isAuthenticated, setIsAuthenticated] = useState(() => !!apiClient.getToken())
-  const [username, setUsername] = useState(() => localStorage.getItem('username') || '')
-  const [role, setRole] = useState(() => localStorage.getItem('role') || '')
+  const [isAuthenticated, setIsAuthenticated] = useState(false)
+  const [isCheckingAuth, setIsCheckingAuth] = useState(true)
+  const [username, setUsername] = useState('')
+  const [role, setRole] = useState('')
 
   useEffect(() => {
-    const onExpired = () => {
+    // Purge legacy localStorage auth keys
+    try {
+      localStorage.removeItem('token')
       localStorage.removeItem('username')
       localStorage.removeItem('role')
+    } catch { /* ignore */ }
+
+    let active = true
+    apiClient.getSession()
+      .then(res => {
+        if (!active) return
+        setIsAuthenticated(true)
+        setUsername(res.username)
+        setRole(res.role)
+      })
+      .catch(() => {
+        if (!active) return
+        setIsAuthenticated(false)
+        setUsername('')
+        setRole('')
+      })
+      .finally(() => {
+        if (active) setIsCheckingAuth(false)
+      })
+
+    const onExpired = () => {
       setIsAuthenticated(false)
       setUsername('')
       setRole('')
     }
     window.addEventListener('auth:expired', onExpired)
-    return () => window.removeEventListener('auth:expired', onExpired)
+    return () => {
+      active = false
+      window.removeEventListener('auth:expired', onExpired)
+    }
   }, [])
 
   const login = useCallback(async (user: string, password: string) => {
     const response = await apiClient.login(user, password)
-    apiClient.setToken(response.token)
-    localStorage.setItem('username', response.username)
-    localStorage.setItem('role', response.role)
     setIsAuthenticated(true)
     setUsername(response.username)
     setRole(response.role)
@@ -30,9 +54,6 @@ export function useAuth() {
 
   const register = useCallback(async (user: string, password: string, email?: string, displayName?: string) => {
     const response = await apiClient.register(user, password, email, displayName)
-    apiClient.setToken(response.token)
-    localStorage.setItem('username', response.username)
-    localStorage.setItem('role', response.role)
     setIsAuthenticated(true)
     setUsername(response.username)
     setRole(response.role)
@@ -40,22 +61,17 @@ export function useAuth() {
 
   const demoLogin = useCallback(async () => {
     const response = await apiClient.demoLogin()
-    apiClient.setToken(response.token)
-    localStorage.setItem('username', response.username)
-    localStorage.setItem('role', response.role)
     setIsAuthenticated(true)
     setUsername(response.username)
     setRole(response.role)
   }, [])
 
   const logout = useCallback(() => {
-    apiClient.setToken(null)
-    localStorage.removeItem('username')
-    localStorage.removeItem('role')
+    apiClient.logoutSession().catch(() => { /* ignore */ })
     setIsAuthenticated(false)
     setUsername('')
     setRole('')
   }, [])
 
-  return { isAuthenticated, username, role, login, register, demoLogin, logout }
+  return { isAuthenticated, isCheckingAuth, username, role, login, register, demoLogin, logout }
 }

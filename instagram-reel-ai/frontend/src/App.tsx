@@ -20,9 +20,10 @@ import AnalyticsPage from './pages/AnalyticsPage'
 import LeadsPage from './pages/LeadsPage'
 import MarketingPage from './pages/MarketingPage'
 import UserPortalPage from './pages/UserPortalPage'
+import { Loader } from './components/Loader'
 
 export default function App() {
-  const { isAuthenticated, username, role, login, register, demoLogin, logout } = useAuth()
+  const { isAuthenticated, isCheckingAuth, username, role, login, register, demoLogin, logout } = useAuth()
 
   return (
     <Routes>
@@ -32,7 +33,9 @@ export default function App() {
       <Route path="/me" element={<Navigate to="/portal" replace />} />
 
       {/* Auth-protected routes */}
-      {!isAuthenticated ? (
+      {isCheckingAuth ? (
+        <Route path="*" element={<div className="min-h-screen flex items-center justify-center bg-gray-50"><Loader label="Verifying secure session..." /></div>} />
+      ) : !isAuthenticated ? (
         <Route path="*" element={<LoginPage onLogin={login} onRegister={register} onDemoLogin={demoLogin} />} />
       ) : (
         <>

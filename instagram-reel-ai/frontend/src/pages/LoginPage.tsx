@@ -53,18 +53,18 @@ export default function LoginPage({ onLogin, onRegister, onDemoLogin }: Props) {
 
           <div>
             <label htmlFor="username" className="block text-sm font-medium text-gray-700 mb-1">
-              Username
+              Login ID / Email
             </label>
             <input
               id="username"
               type="text"
               value={username}
               onChange={e => setUsername(e.target.value)}
-              placeholder="e.g. tushar11"
+              placeholder="you@example.com"
               className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
               required
               minLength={3}
-              maxLength={50}
+              maxLength={100}
             />
             {isRegistering && (
               <p className="mt-1 text-xs text-gray-500">Choose a unique username; enter your email separately below.</p>

@@ -7,7 +7,9 @@ import com.example.instagramreelai.repository.AppUserRepository;
 import com.example.instagramreelai.service.UserSettingsService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.LinkedHashMap;
@@ -20,6 +22,7 @@ public class SettingsController {
 
     private final UserSettingsService settingsService;
     private final AppUserRepository userRepository;
+    private final PasswordEncoder passwordEncoder;
 
     /**
      * Get current user profile with settings status.
@@ -108,8 +111,39 @@ public class SettingsController {
                 .build());
     }
 
+    @PostMapping("/admin-credentials")
+    public ResponseEntity<?> updateAdminCredentials(
+            @RequestBody Map<String, String> body, Authentication auth) {
+        if (auth == null || auth.getAuthorities().stream().noneMatch(a -> "ROLE_ADMIN".equals(a.getAuthority()))) {
+            throw new AccessDeniedException("Only admins can rotate admin credentials.");
+        }
+        AppUser user = getUser(auth);
+        String newUsername = body != null && body.get("username") != null ? body.get("username").trim() : "";
+        String newPassword = body != null && body.get("password") != null ? body.get("password") : "";
+
+        if (newUsername.length() < 3 || newUsername.length() > 100) {
+            return ResponseEntity.badRequest().body(Map.of("error", "Login ID / username must be 3-100 characters."));
+        }
+        if (newPassword.length() < 8) {
+            return ResponseEntity.badRequest().body(Map.of("error", "Password must be at least 8 characters."));
+        }
+
+        if (!newUsername.equalsIgnoreCase(user.getUsername()) && userRepository.existsByUsernameIgnoreCase(newUsername)) {
+            return ResponseEntity.badRequest().body(Map.of("error", "That login ID is already in use."));
+        }
+
+        user.setUsername(newUsername);
+        if (newUsername.contains("@")) {
+            user.setEmail(newUsername);
+        }
+        user.setPasswordHash(passwordEncoder.encode(newPassword));
+        userRepository.save(user);
+
+        return ResponseEntity.ok(Map.of("status", "CREDENTIALS_UPDATED", "username", user.getUsername()));
+    }
+
     private AppUser getUser(Authentication auth) {
-        return userRepository.findByUsername(auth.getName())
+        return userRepository.findByUsernameIgnoreCase(auth.getName())
                 .orElseThrow(() -> new IllegalStateException("User not found"));
     }
 }

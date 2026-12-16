@@ -38,6 +38,48 @@ class PortalAndReminderTest {
     }
 
     @Test
+    void jwtTokenProviderRejectsWeakPlaceholderAndGeneratesStrongDbSecret() {
+        AppProperties props = new AppProperties();
+        props.getJwt().setSecret("change_me_to_a_long_random_secret");
+        props.getJwt().setExpirationMs(3600_000L);
+
+        var adminId = java.util.UUID.randomUUID();
+        var adminUser = com.example.instagramreelai.entity.AppUser.builder()
+                .id(adminId)
+                .username("admin@example.com")
+                .role("ADMIN")
+                .build();
+        AppUserRepository userRepo = mock(AppUserRepository.class);
+        UserSettingsService settingsService = mock(UserSettingsService.class);
+        org.mockito.Mockito.when(userRepo.findFirstByRoleOrderByCreatedAtAsc("ADMIN"))
+                .thenReturn(java.util.Optional.of(adminUser));
+        org.mockito.Mockito.when(settingsService.getSetting(adminId, UserSettingsService.SYSTEM_JWT_SECRET))
+                .thenReturn(java.util.Optional.empty());
+
+        JwtTokenProvider provider = new JwtTokenProvider(props, userRepo, settingsService);
+        provider.init();
+
+        org.mockito.ArgumentCaptor<String> savedSecret = org.mockito.ArgumentCaptor.forClass(String.class);
+        org.mockito.Mockito.verify(settingsService).saveSetting(
+                org.mockito.Mockito.eq(adminId),
+                org.mockito.Mockito.eq(UserSettingsService.SYSTEM_JWT_SECRET),
+                savedSecret.capture()
+        );
+        assertNotEquals("change_me_to_a_long_random_secret", savedSecret.getValue());
+        assertTrue(savedSecret.getValue().length() >= 48);
+
+        String validToken = provider.generateToken("admin@example.com", "ADMIN");
+        assertTrue(provider.validateToken(validToken));
+
+        String weakForgedToken = io.jsonwebtoken.Jwts.builder()
+                .subject("attacker")
+                .signWith(io.jsonwebtoken.security.Keys.hmacShaKeyFor(
+                        "change_me_to_a_long_random_secret".getBytes(java.nio.charset.StandardCharsets.UTF_8)))
+                .compact();
+        assertFalse(provider.validateToken(weakForgedToken));
+    }
+
+    @Test
     void deterministicReminderParserHandlesRelativeAndClockTimes() {
         AppProperties props = new AppProperties();
         ReminderService service = new ReminderService(

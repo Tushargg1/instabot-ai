@@ -1,7 +1,10 @@
 package com.example.instagramreelai.controller;
 
+import com.example.instagramreelai.config.AppProperties;
+import com.example.instagramreelai.security.AuthCookieUtil;
 import com.example.instagramreelai.service.PortalAuthService;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -23,6 +26,7 @@ public class PublicPortalAuthController {
     private final Map<String, Deque<Instant>> ipRequestWindows = new ConcurrentHashMap<>();
 
     private final PortalAuthService portalAuthService;
+    private final AppProperties appProperties;
 
     private boolean isRateLimited(HttpServletRequest request) {
         String forwarded = request.getHeader("X-Forwarded-For");
@@ -69,7 +73,10 @@ public class PublicPortalAuthController {
     }
 
     @PostMapping("/verify-otp")
-    public ResponseEntity<?> verifyOtp(@RequestBody Map<String, String> body, HttpServletRequest request) {
+    public ResponseEntity<?> verifyOtp(
+            @RequestBody Map<String, String> body,
+            HttpServletRequest request,
+            HttpServletResponse response) {
         if (isRateLimited(request)) {
             return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
                     .body(Map.of("error", "Too many verification attempts. Please wait a few minutes and try again."));
@@ -78,8 +85,10 @@ public class PublicPortalAuthController {
             String username = body != null ? body.get("username") : null;
             String code = body != null ? body.get("code") : null;
             var res = portalAuthService.verifyDmOtp(username, code);
+            long maxAgeSec = Math.max(60L, appProperties.getJwt().getExpirationMs() / 1000L);
+            AuthCookieUtil.addAuthCookie(request, response, AuthCookieUtil.PORTAL_COOKIE_NAME, res.token(), maxAgeSec);
             return ResponseEntity.ok(Map.of(
-                    "token", res.token(),
+                    "authenticated", true,
                     "username", res.username(),
                     "displayName", res.displayName() != null ? res.displayName() : res.username(),
                     "profilePicUrl", res.profilePicUrl() != null ? res.profilePicUrl() : "",
@@ -89,5 +98,11 @@ public class PublicPortalAuthController {
         } catch (IllegalArgumentException e) {
             return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
         }
+    }
+
+    @PostMapping("/logout")
+    public ResponseEntity<?> logout(HttpServletRequest request, HttpServletResponse response) {
+        AuthCookieUtil.clearAuthCookie(request, response, AuthCookieUtil.PORTAL_COOKIE_NAME);
+        return ResponseEntity.ok(Map.of("status", "LOGGED_OUT"));
     }
 }

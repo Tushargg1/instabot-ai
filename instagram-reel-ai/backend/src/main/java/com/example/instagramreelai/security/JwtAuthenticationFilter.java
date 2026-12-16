@@ -48,6 +48,10 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         if (StringUtils.hasText(bearerToken) && bearerToken.startsWith("Bearer ")) {
             return bearerToken.substring(7);
         }
-        return null;
+        String uri = request.getRequestURI();
+        if (uri != null && uri.startsWith("/api/portal")) {
+            return AuthCookieUtil.extractCookie(request, AuthCookieUtil.PORTAL_COOKIE_NAME);
+        }
+        return AuthCookieUtil.extractCookie(request, AuthCookieUtil.ADMIN_COOKIE_NAME);
     }
 }

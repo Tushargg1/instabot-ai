@@ -21,7 +21,6 @@ import {
 } from 'lucide-react'
 import { CardSkeletonGrid, InlineSpinner, Loader } from '../components/Loader'
 
-const PORTAL_TOKEN_KEY = 'portal_token'
 const AUTH_STEP_KEY = 'portal_auth_step'
 const AUTH_USER_KEY = 'portal_auth_username'
 
@@ -86,14 +85,17 @@ interface PortalReminder {
   createdAt: string
 }
 
-async function portalFetch<T>(path: string, options: RequestInit = {}, token?: string | null): Promise<T> {
+async function portalFetch<T>(path: string, options: RequestInit = {}): Promise<T> {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     ...((options.headers as Record<string, string>) || {}),
   }
-  if (token) headers.Authorization = `Bearer ${token}`
 
-  const res = await fetch(`/api${path}`, { ...options, headers })
+  const res = await fetch(`/api${path}`, {
+    ...options,
+    headers,
+    credentials: 'include',
+  })
   if (!res.ok) {
     let msg = `Request failed (${res.status})`
     try {
@@ -159,7 +161,8 @@ function toLocalDateTimeInput(date: Date): string {
 }
 
 export default function UserPortalPage() {
-  const [token, setToken] = useState<string | null>(() => localStorage.getItem(PORTAL_TOKEN_KEY))
+  const [authenticated, setAuthenticated] = useState(false)
+  const [checkingSession, setCheckingSession] = useState(true)
 
   // Auth flow states (persisted across refresh while waiting for DM code)
   const [step, setStep] = useState<'username' | 'otp'>(() =>
@@ -205,35 +208,35 @@ export default function UserPortalPage() {
   const [savingReminder, setSavingReminder] = useState(false)
   const [remFeedback, setRemFeedback] = useState('')
 
-  const loadPortalData = async (activeToken: string) => {
+  const loadPortalData = async () => {
     setLoadingData(true)
     setDataError('')
     try {
       const [meData, reelsData, remindersData] = await Promise.all([
-        portalFetch<PortalUser>('/portal/me', {}, activeToken),
-        portalFetch<PortalReel[]>('/portal/reels', {}, activeToken),
-        portalFetch<PortalReminder[]>('/portal/reminders', {}, activeToken),
+        portalFetch<PortalUser>('/portal/me'),
+        portalFetch<PortalReel[]>('/portal/reels'),
+        portalFetch<PortalReminder[]>('/portal/reminders'),
       ])
       setUser(meData)
       setReels(reelsData)
       setReminders(remindersData)
+      setAuthenticated(true)
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Session expired'
-      if (msg.includes('401') || msg.includes('403') || msg.toLowerCase().includes('unauthorized')) {
-        localStorage.removeItem(PORTAL_TOKEN_KEY)
-        setToken(null)
+      if (msg.includes('401') || msg.includes('403') || msg.toLowerCase().includes('unauthorized') || msg.toLowerCase().includes('forbidden')) {
+        setAuthenticated(false)
+      } else {
+        setDataError(msg)
       }
-      setDataError(msg)
     } finally {
       setLoadingData(false)
     }
   }
 
   useEffect(() => {
-    if (token) {
-      loadPortalData(token)
-    }
-  }, [token])
+    try { localStorage.removeItem('portal_token') } catch { /* ignore */ }
+    loadPortalData().finally(() => setCheckingSession(false))
+  }, [])
 
   const handleRequestOtp = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -262,15 +265,15 @@ export default function UserPortalPage() {
     setAuthError('')
     setAuthLoading(true)
     try {
-      const res = await portalFetch<{ token: string }>('/public/portal-auth/verify-otp', {
+      await portalFetch<{ authenticated?: boolean }>('/public/portal-auth/verify-otp', {
         method: 'POST',
         body: JSON.stringify({ username: igUsername, code: otpCode }),
       })
-      localStorage.setItem(PORTAL_TOKEN_KEY, res.token)
       sessionStorage.removeItem(AUTH_STEP_KEY)
       sessionStorage.removeItem(AUTH_USER_KEY)
-      setToken(res.token)
       setOtpCode('')
+      setAuthenticated(true)
+      await loadPortalData()
     } catch (err: unknown) {
       setAuthError(err instanceof Error ? err.message : 'Invalid verification code')
     } finally {
@@ -278,11 +281,16 @@ export default function UserPortalPage() {
     }
   }
 
-  const handleLogout = () => {
-    localStorage.removeItem(PORTAL_TOKEN_KEY)
+  const handleLogout = async () => {
+    try {
+      await portalFetch('/public/portal-auth/logout', { method: 'POST' })
+    } catch {
+      // Ignore network errors while clearing client state
+    }
+    try { localStorage.removeItem('portal_token') } catch { /* ignore */ }
     sessionStorage.removeItem(AUTH_STEP_KEY)
     sessionStorage.removeItem(AUTH_USER_KEY)
-    setToken(null)
+    setAuthenticated(false)
     setUser(null)
     setReels([])
     setReminders([])
@@ -308,7 +316,7 @@ export default function UserPortalPage() {
 
   const handleCreateReminder = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!token) return
+    if (!authenticated) return
     setSavingReminder(true)
     setRemFeedback('')
     try {
@@ -322,7 +330,7 @@ export default function UserPortalPage() {
           deadlineAt: remDeadline ? new Date(remDeadline).toISOString() : null,
           remindAt: new Date(remRemindAt).toISOString(),
         }),
-      }, token)
+      })
       setShowNewReminder(false)
       setRemTitle('')
       setRemDesc('')
@@ -330,7 +338,7 @@ export default function UserPortalPage() {
       setRemReelId('')
       setRemDeadline('')
       setRemFeedback('Reminder scheduled! You will receive a DM on Instagram at the selected time.')
-      await loadPortalData(token)
+      await loadPortalData()
     } catch (err: unknown) {
       setDataError(err instanceof Error ? err.message : 'Failed to create reminder')
     } finally {
@@ -339,25 +347,25 @@ export default function UserPortalPage() {
   }
 
   const handleToggleReminderDone = async (r: PortalReminder) => {
-    if (!token) return
+    if (!authenticated) return
     const nextStatus = r.status === 'COMPLETED' ? 'PENDING' : 'COMPLETED'
     await portalFetch(`/portal/reminders/${r.id}`, {
       method: 'PATCH',
       body: JSON.stringify({ status: nextStatus }),
-    }, token)
-    await loadPortalData(token)
+    })
+    await loadPortalData()
   }
 
   const handleDeleteReminder = async (id: string) => {
-    if (!token) return
-    await portalFetch(`/portal/reminders/${id}`, { method: 'DELETE' }, token)
-    await loadPortalData(token)
+    if (!authenticated) return
+    await portalFetch(`/portal/reminders/${id}`, { method: 'DELETE' })
+    await loadPortalData()
   }
 
   const handleDeleteReel = async (reelId: string) => {
-    if (!token) return
+    if (!authenticated) return
     try {
-      await portalFetch(`/portal/reels/${reelId}`, { method: 'DELETE' }, token)
+      await portalFetch(`/portal/reels/${reelId}`, { method: 'DELETE' })
       setReels(prev => prev.filter(r => r.reelId !== reelId))
       setRemFeedback('Removed Reel from your vault.')
     } catch (err: unknown) {
@@ -366,11 +374,11 @@ export default function UserPortalPage() {
   }
 
   const handleCleanupReels = async (mode: 'stuck' | 'older_than_7d') => {
-    if (!token) return
+    if (!authenticated) return
     try {
-      const res = await portalFetch<{ deleted: number }>(`/portal/reels/cleanup?mode=${mode}`, { method: 'DELETE' }, token)
+      const res = await portalFetch<{ deleted: number }>(`/portal/reels/cleanup?mode=${mode}`, { method: 'DELETE' })
       setRemFeedback(res.deleted > 0 ? `Cleaned up ${res.deleted} old/incomplete Reel(s).` : 'No old or incomplete Reels to clean up.')
-      await loadPortalData(token)
+      await loadPortalData()
     } catch (err: unknown) {
       setDataError(err instanceof Error ? err.message : 'Cleanup failed')
     }
@@ -388,10 +396,20 @@ export default function UserPortalPage() {
     )
   }, [reels, searchQuery])
 
+  if (checkingSession) {
+    return (
+      <div className="min-h-screen bg-gradient-to-br from-slate-950 via-indigo-950 to-fuchsia-950 flex flex-col items-center justify-center p-4">
+        <div className="bg-white/95 backdrop-blur rounded-2xl shadow-2xl border border-white/20 px-8 py-4">
+          <Loader label="Checking your Reel Vault session..." />
+        </div>
+      </div>
+    )
+  }
+
   // ============================================================================
   // UNAUTHENTICATED VIEW: INSTAGRAM USERNAME + DM OTP LOGIN
   // ============================================================================
-  if (!token) {
+  if (!authenticated) {
     return (
       <div className="min-h-screen bg-gradient-to-br from-slate-950 via-indigo-950 to-fuchsia-950 flex flex-col items-center justify-center p-4">
         <div className="max-w-md w-full bg-white/95 backdrop-blur rounded-2xl shadow-2xl border border-white/20 p-8">
@@ -567,7 +585,7 @@ export default function UserPortalPage() {
               New Reminder
             </button>
             <button
-              onClick={() => token && loadPortalData(token)}
+              onClick={() => authenticated && loadPortalData()}
               disabled={loadingData}
               className="p-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-100"
               title="Refresh"

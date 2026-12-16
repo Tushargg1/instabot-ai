@@ -16,16 +16,17 @@ import type {
 const API_BASE = '/api'
 
 class ApiClient {
-  private token: string | null = localStorage.getItem('token')
+  constructor() {
+    // Purge legacy localStorage JWT if present (auth now uses HttpOnly cookies)
+    try { localStorage.removeItem('token') } catch { /* ignore */ }
+  }
 
-  setToken(token: string | null) {
-    this.token = token
-    if (token) localStorage.setItem('token', token)
-    else localStorage.removeItem('token')
+  setToken(_token: string | null) {
+    try { localStorage.removeItem('token') } catch { /* ignore */ }
   }
 
   getToken(): string | null {
-    return this.token
+    return null
   }
 
   private async execute<T>(path: string, options: RequestInit, authenticated: boolean): Promise<T> {
@@ -35,11 +36,13 @@ class ApiClient {
     if (!(options.body instanceof FormData) && !headers['Content-Type']) {
       headers['Content-Type'] = 'application/json'
     }
-    if (authenticated && this.token) headers.Authorization = `Bearer ${this.token}`
 
-    const response = await fetch(`${API_BASE}${path}`, { ...options, headers })
+    const response = await fetch(`${API_BASE}${path}`, {
+      ...options,
+      headers,
+      credentials: 'include',
+    })
     if (authenticated && response.status === 401) {
-      this.setToken(null)
       window.dispatchEvent(new Event('auth:expired'))
       throw new Error('Unauthorized or session expired')
     }
@@ -65,17 +68,25 @@ class ApiClient {
 
   // Auth
   login(username: string, password: string) {
-    return this.request<AuthResponse>('/auth/login', {
+    return this.publicRequest<AuthResponse>('/auth/login', {
       method: 'POST', body: JSON.stringify({ username, password }),
     })
   }
 
+  getSession() {
+    return this.publicRequest<{ authenticated: boolean; username: string; role: string }>('/auth/me')
+  }
+
+  logoutSession() {
+    return this.publicRequest<void>('/auth/logout', { method: 'POST' })
+  }
+
   demoLogin() {
-    return this.request<AuthResponse>('/auth/demo-login', { method: 'POST' })
+    return this.publicRequest<AuthResponse>('/auth/demo-login', { method: 'POST' })
   }
 
   register(username: string, password: string, email?: string, displayName?: string) {
-    return this.request<AuthResponse>('/auth/register', {
+    return this.publicRequest<AuthResponse>('/auth/register', {
       method: 'POST', body: JSON.stringify({ username, password, email, displayName }),
     })
   }

@@ -233,11 +233,16 @@ def execute_reel_actions(cl: instagrapi.Client, reel_url: str, keyword: str, cre
 
 
 def login_backend_token(server_url: str, token: str) -> str:
-    if token != "admin_token_jwt":
+    env_token = (os.getenv("WORKER_AUTH_TOKEN") or "").strip()
+    if env_token:
+        return env_token
+    if token and token != "admin_token_jwt":
+        return token
+    username = (os.getenv("ADMIN_USERNAME") or "").strip()
+    password = (os.getenv("ADMIN_PASSWORD") or "").strip()
+    if not username or not password:
         return token
     try:
-        username = os.getenv("ADMIN_USERNAME", "admin")
-        password = os.getenv("ADMIN_PASSWORD", "admin123")
         login_data = json.dumps({"username": username, "password": password}).encode()
         req = urllib.request.Request(
             f"{server_url.rstrip('/')}/api/auth/login",

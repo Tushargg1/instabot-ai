@@ -41,14 +41,14 @@ public class AutomatedCommentWorkerService {
         if (envSid != null && !envSid.isBlank()) {
             return envSid.trim();
         }
-        return userRepository.findByUsername(appProperties.getAdmin().getUsername())
+        return userRepository.findFirstByRoleOrderByCreatedAtAsc("ADMIN")
                 .flatMap(admin -> userSettingsService.getSetting(admin.getId(), UserSettingsService.WORKER_IG_SESSIONID))
                 .orElse("");
     }
 
     public void saveWorkerSessionId(String sessionId) {
         if (sessionId == null || sessionId.isBlank()) return;
-        userRepository.findByUsername(appProperties.getAdmin().getUsername())
+        userRepository.findFirstByRoleOrderByCreatedAtAsc("ADMIN")
                 .ifPresent(admin -> userSettingsService.saveSetting(
                         admin.getId(), UserSettingsService.WORKER_IG_SESSIONID, sessionId.trim()));
     }
@@ -138,7 +138,7 @@ public class AutomatedCommentWorkerService {
         }
 
         Instant now = Instant.now();
-        AppUser adminUser = userRepository.findByUsername(appProperties.getAdmin().getUsername()).orElse(null);
+        AppUser adminUser = userRepository.findFirstByRoleOrderByCreatedAtAsc("ADMIN").orElse(null);
 
         // Claim action for the automated worker
         action.setStatus(ManualActionStatus.CLAIMED);
