@@ -82,22 +82,27 @@ public class JobService {
         return jobRepository.renewLease(jobId, workerId, now, now.plusSeconds(leaseSeconds)) == 1;
     }
 
+    /**
+     * Marks the job failed and returns {@code true} when retries are exhausted (terminal failure).
+     */
     @Transactional
-    public void markFailed(UUID jobId, String workerId, String status,
-                           String errorCode, String errorMessage, boolean retryable) {
+    public boolean markFailed(UUID jobId, String workerId, String status,
+                              String errorCode, String errorMessage, boolean retryable) {
         ProcessingJob job = owned(jobId, workerId);
+        boolean willRetry = retryable && job.getAttempts() < job.getMaxAttempts();
         job.setStatus(status);
         job.setStage(status);
         job.setLastErrorCode(errorCode);
         job.setLastErrorMessage(errorMessage);
-        job.setRetryable(retryable);
-        job.setRetryReason(retryable ? errorCode : null);
+        job.setRetryable(willRetry);
+        job.setRetryReason(willRetry ? errorCode : null);
         job.setCompletedAt(Instant.now());
-        job.setNextRetryAt(retryable && job.getAttempts() < job.getMaxAttempts()
+        job.setNextRetryAt(willRetry
                 ? Instant.now().plus((long) Math.pow(2, job.getAttempts()) * 30, ChronoUnit.SECONDS)
                 : null);
         clearLease(job);
         jobRepository.save(job);
+        return !willRetry;
     }
 
     @Transactional

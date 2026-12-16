@@ -1,4 +1,4 @@
-"""Resolve an Instagram Reel/Post thumbnail CDN URL via instagrapi mobile API."""
+"""Resolve an Instagram Reel/Post media & thumbnail CDN URL via instagrapi mobile API."""
 import json
 import os
 import sys
@@ -34,14 +34,30 @@ def main() -> int:
 
     info = cl.media_info(pk)
     thumb = getattr(info, "thumbnail_url", None)
-    if not thumb:
-        resources = getattr(info, "resources", None) or []
-        if resources:
-            thumb = getattr(resources[0], "thumbnail_url", None)
-    if not thumb:
+    video_url = getattr(info, "video_url", None)
+    resources = getattr(info, "resources", None) or []
+    if not thumb and resources:
+        thumb = getattr(resources[0], "thumbnail_url", None)
+    if not video_url and resources:
+        for res in resources:
+            cand = getattr(res, "video_url", None)
+            if cand:
+                video_url = cand
+                break
+
+    caption = getattr(info, "caption_text", None) or ""
+    user_obj = getattr(info, "user", None)
+    creator = getattr(user_obj, "username", None) if user_obj else ""
+
+    if not thumb and not video_url and not caption:
         return 2
 
-    print(json.dumps({"thumbnailUrl": str(thumb)}))
+    print(json.dumps({
+        "thumbnailUrl": str(thumb) if thumb else "",
+        "videoUrl": str(video_url) if video_url else "",
+        "caption": caption,
+        "creatorUsername": str(creator) if creator else "",
+    }))
     return 0
 
 

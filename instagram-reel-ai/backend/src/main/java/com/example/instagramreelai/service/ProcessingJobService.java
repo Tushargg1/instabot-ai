@@ -37,7 +37,12 @@ public class ProcessingJobService {
     public Optional<ProcessingJobDto> retryJob(UUID id) {
         return jobRepository.findById(id).map(job -> {
             job.setStatus(JobStatus.QUEUED);
+            job.setStage(JobStatus.QUEUED);
+            job.setAttempts(0);
+            job.setRetryable(true);
+            job.setRetryReason("MANUAL_RETRY");
             job.setNextRetryAt(null);
+            job.setCompletedAt(null);
             job.setLastErrorCode(null);
             job.setLastErrorMessage(null);
             return toDto(jobRepository.save(job));

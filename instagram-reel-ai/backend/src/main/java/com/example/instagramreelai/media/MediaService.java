@@ -40,52 +40,75 @@ public class MediaService {
      * For social video URLs (instagram/youtube/tiktok) we ONLY try yt-dlp — direct download would 403.
      */
     public Path downloadMedia(String mediaUrl) throws IOException, InterruptedException {
+        return downloadMedia(mediaUrl, null);
+    }
+
+    public Path downloadMedia(String mediaUrl, String instagramSessionId) throws IOException, InterruptedException {
         if (isSocialVideoUrl(mediaUrl)) {
             // Never attempt direct HTTP download for social platform page URLs — always 403/redirect.
-            return downloadViaYtDlp(mediaUrl);
+            return downloadViaYtDlp(mediaUrl, instagramSessionId);
         }
         try {
             return downloadDirect(mediaUrl);
         } catch (IOException directEx) {
             log.warn("Direct download failed ({}); falling back to yt-dlp", directEx.getMessage());
-            return downloadViaYtDlp(mediaUrl);
+            return downloadViaYtDlp(mediaUrl, instagramSessionId);
         }
     }
 
-    private Path downloadViaYtDlp(String url) throws IOException, InterruptedException {
+    private Path downloadViaYtDlp(String url, String instagramSessionId) throws IOException, InterruptedException {
         Path tempDir = Path.of(appProperties.getMedia().getTempDir());
         Files.createDirectories(tempDir);
         Path outputFile = tempDir.resolve(UUID.randomUUID() + ".mp3");
+        Path cookieFile = null;
 
-        // High-speed direct audio extraction: only downloads audio stream (~300KB instead of 10-50MB video)
-        ProcessBuilder pb = new ProcessBuilder(
-                "yt-dlp",
-                "-f", "ba/b",
-                "-x",
-                "--audio-format", "mp3",
-                "-o", outputFile.toString(),
-                "--max-filesize", "25M",
-                "--no-playlist",
-                "--retries", "2",
-                "--socket-timeout", "15",
-                "--user-agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-                url
-        );
-        pb.redirectErrorStream(true);
-        Process process = pb.start();
-        boolean finished = process.waitFor(60, TimeUnit.SECONDS);
-        if (!finished) {
-            process.destroyForcibly();
-            Files.deleteIfExists(outputFile);
-            throw new IOException("yt-dlp audio download timed out after 60 seconds");
+        try {
+            java.util.List<String> cmd = new java.util.ArrayList<>(java.util.List.of(
+                    "yt-dlp",
+                    "-f", "ba/b",
+                    "-x",
+                    "--audio-format", "mp3",
+                    "-o", outputFile.toString(),
+                    "--max-filesize", "25M",
+                    "--no-playlist",
+                    "--retries", "2",
+                    "--socket-timeout", "15",
+                    "--user-agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+            ));
+
+            if (instagramSessionId != null && !instagramSessionId.isBlank()
+                    && url != null && url.toLowerCase().contains("instagram.com")) {
+                cookieFile = tempDir.resolve("ig-cookies-" + UUID.randomUUID() + ".txt");
+                String netscapeCookies = "# Netscape HTTP Cookie File\n"
+                        + ".instagram.com\tTRUE\t/\tTRUE\t1893456000\tsessionid\t"
+                        + instagramSessionId.trim().replaceAll("[\\r\\n]", "") + "\n";
+                Files.writeString(cookieFile, netscapeCookies);
+                cmd.add("--cookies");
+                cmd.add(cookieFile.toString());
+            }
+            cmd.add(url);
+
+            ProcessBuilder pb = new ProcessBuilder(cmd);
+            pb.redirectErrorStream(true);
+            Process process = pb.start();
+            boolean finished = process.waitFor(60, TimeUnit.SECONDS);
+            if (!finished) {
+                process.destroyForcibly();
+                Files.deleteIfExists(outputFile);
+                throw new IOException("yt-dlp audio download timed out after 60 seconds");
+            }
+            if (process.exitValue() != 0 || !Files.exists(outputFile) || Files.size(outputFile) == 0) {
+                String processOutput = new String(process.getInputStream().readAllBytes());
+                Files.deleteIfExists(outputFile);
+                log.error("yt-dlp audio extraction exited with error code {}: {}", process.exitValue(), processOutput);
+                throw new IOException("yt-dlp audio extraction exited with error (code " + process.exitValue() + "): " + processOutput);
+            }
+            return outputFile;
+        } finally {
+            if (cookieFile != null) {
+                try { Files.deleteIfExists(cookieFile); } catch (Exception ignored) {}
+            }
         }
-        if (process.exitValue() != 0 || !Files.exists(outputFile) || Files.size(outputFile) == 0) {
-            String processOutput = new String(process.getInputStream().readAllBytes());
-            Files.deleteIfExists(outputFile);
-            log.error("yt-dlp audio extraction exited with error code {}: {}", process.exitValue(), processOutput);
-            throw new IOException("yt-dlp audio extraction exited with error (code " + process.exitValue() + "): " + processOutput);
-        }
-        return outputFile;
     }
 
     private boolean isSocialVideoUrl(String url) {

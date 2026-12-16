@@ -118,50 +118,106 @@ public class JobWorker {
                 mediaUrl = instagramClient.resolveMediaUrl(reel.getExternalMediaId(), accessToken);
             }
 
-            // 3. Fallback: If direct media URL or API resolution is unavailable, use the public video URL (Instagram Reel, TikTok, YouTube Shorts)
+            // 3. Resolve direct CDN video URL via authenticated instagrapi worker session (avoids cloud IP 429)
+            String workerSessionId = reelThumbnailService.getWorkerSessionId();
+            if (mediaUrl.isEmpty()) {
+                var metaOpt = reelThumbnailService.resolveInstagramMediaViaSession(reel);
+                if (metaOpt.isPresent()) {
+                    var meta = metaOpt.get();
+                    boolean metaUpdated = false;
+                    if (meta.caption() != null && (reel.getCaption() == null || reel.getCaption().isBlank())) {
+                        reel.setCaption(meta.caption());
+                        metaUpdated = true;
+                    }
+                    if (meta.creatorUsername() != null && (reel.getCreatorUsername() == null || reel.getCreatorUsername().isBlank())) {
+                        reel.setCreatorUsername(meta.creatorUsername());
+                        metaUpdated = true;
+                    }
+                    if (metaUpdated) {
+                        reelRepository.save(reel);
+                    }
+                    if (meta.videoUrl() != null && !meta.videoUrl().isBlank()) {
+                        mediaUrl = Optional.of(meta.videoUrl());
+                        log.info("Resolved direct Instagram video CDN URL via worker mobile session for reel={}", reel.getId());
+                    }
+                }
+            }
+
+            // 4. Fallback: Public video URL (Instagram Reel via authenticated cookies, TikTok, YouTube Shorts)
             if (mediaUrl.isEmpty() && reel.getSourceUrl() != null && !reel.getSourceUrl().isBlank()
                     && (reel.getSourceUrl().startsWith("http://") || reel.getSourceUrl().startsWith("https://"))) {
                 mediaUrl = Optional.of(reel.getSourceUrl());
             }
 
-            if (mediaUrl.isEmpty()) {
+            TranscriptionService.TranscriptionResult transcription = null;
+            if (mediaUrl.isPresent()) {
+                try {
+                    mediaFile = mediaService.downloadMedia(mediaUrl.get(), workerSessionId);
+
+                    // Stage: EXTRACTING_AUDIO (skip FFmpeg if audio was directly downloaded)
+                    String fileName = mediaFile.getFileName().toString().toLowerCase();
+                    boolean thumbSavedFromVideo = false;
+                    if (fileName.endsWith(".mp3") || fileName.endsWith(".m4a") || fileName.endsWith(".wav")) {
+                        audioFile = mediaFile;
+                    } else {
+                        jobService.updateStatus(job.getId(), workerId, JobStatus.EXTRACTING_AUDIO, JobStatus.EXTRACTING_AUDIO);
+                        var thumbBytes = mediaService.extractThumbnail(mediaFile);
+                        if (thumbBytes.isPresent()) {
+                            reelThumbnailService.saveThumbnail(reel.getId(), thumbBytes.get(), "image/jpeg");
+                            thumbSavedFromVideo = true;
+                        }
+                        audioFile = mediaService.extractAudio(mediaFile);
+                    }
+                    if (!thumbSavedFromVideo) {
+                        reelThumbnailService.prefetchThumbnailAsync(reel);
+                    }
+
+                    // Stage: TRANSCRIBING
+                    jobService.updateStatus(job.getId(), workerId, JobStatus.TRANSCRIBING, JobStatus.TRANSCRIBING);
+                    transcription = transcriptionService.transcribe(audioFile);
+                } catch (Exception mediaEx) {
+                    if (reel.getCaption() != null && reel.getCaption().trim().length() >= 25) {
+                        log.warn("Media/audio extraction failed for reel={}, falling back to caption summary: {}",
+                                reel.getId(), mediaEx.getMessage());
+                        reelThumbnailService.prefetchThumbnailAsync(reel);
+                        transcription = new TranscriptionService.TranscriptionResult(
+                                "[Instagram Reel Caption & Description]:\n" + reel.getCaption().trim(),
+                                "auto",
+                                0.0
+                        );
+                    } else {
+                        throw mediaEx;
+                    }
+                }
+            } else if (reel.getCaption() != null && reel.getCaption().trim().length() >= 25) {
+                log.info("No direct media URL for reel={}; summarizing from saved caption", reel.getId());
+                reelThumbnailService.prefetchThumbnailAsync(reel);
+                transcription = new TranscriptionService.TranscriptionResult(
+                        "[Instagram Reel Caption & Description]:\n" + reel.getCaption().trim(),
+                        "auto",
+                        0.0
+                );
+            } else {
                 reel.setProcessingStatus(JobStatus.MEDIA_UNAVAILABLE);
                 reelRepository.save(reel);
-                jobService.markFailed(job.getId(), workerId, JobStatus.MEDIA_UNAVAILABLE,
+                boolean exhausted = jobService.markFailed(job.getId(), workerId, JobStatus.MEDIA_UNAVAILABLE,
                         "MEDIA_NOT_ACCESSIBLE",
-                        "Instagram did not provide downloadable media for this content.", true);
-                fanOut(reel,
-                        "🔒 This Reel is from a private account or restricted by the creator, so audio could not be accessed directly.\n\n💡 Tip: Open the Reel 👉 Tap Share 👉 \"Copy Link\" 👉 and paste the link here in our chat! Or share a Reel from any public creator.", accountId, accessToken);
+                        "Instagram did not provide downloadable media for this content.", false);
+                if (exhausted) {
+                    fanOut(reel,
+                            "🔒 This Reel is from a private account or restricted by the creator, so audio could not be accessed directly.\n\n💡 Tip: Open the Reel 👉 Tap Share 👉 \"Copy Link\" 👉 and paste the link here in our chat! Or share a Reel from any public creator.", accountId, accessToken);
+                }
                 return;
             }
 
-            mediaFile = mediaService.downloadMedia(mediaUrl.get());
-
-            // Stage: EXTRACTING_AUDIO (skip FFmpeg if audio was directly downloaded)
-            String fileName = mediaFile.getFileName().toString().toLowerCase();
-            boolean thumbSavedFromVideo = false;
-            if (fileName.endsWith(".mp3") || fileName.endsWith(".m4a") || fileName.endsWith(".wav")) {
-                audioFile = mediaFile;
-            } else {
-                jobService.updateStatus(job.getId(), workerId, JobStatus.EXTRACTING_AUDIO, JobStatus.EXTRACTING_AUDIO);
-                var thumbBytes = mediaService.extractThumbnail(mediaFile);
-                if (thumbBytes.isPresent()) {
-                    reelThumbnailService.saveThumbnail(reel.getId(), thumbBytes.get(), "image/jpeg");
-                    thumbSavedFromVideo = true;
-                }
-                audioFile = mediaService.extractAudio(mediaFile);
-            }
-            if (!thumbSavedFromVideo) {
-                reelThumbnailService.prefetchThumbnailAsync(reel);
-            }
-
-            // Stage: TRANSCRIBING
-            jobService.updateStatus(job.getId(), workerId, JobStatus.TRANSCRIBING, JobStatus.TRANSCRIBING);
-            TranscriptionService.TranscriptionResult transcription = transcriptionService.transcribe(audioFile);
-
             // Stage: SUMMARIZING
             jobService.updateStatus(job.getId(), workerId, JobStatus.SUMMARIZING, JobStatus.SUMMARIZING);
-            AiSummaryResult summaryResult = summaryService.summarize(transcription.text());
+            String summaryInput = transcription.text() != null ? transcription.text() : "";
+            if (reel.getCaption() != null && !reel.getCaption().isBlank()
+                    && !summaryInput.contains(reel.getCaption().trim())) {
+                summaryInput = summaryInput + "\n\n[Instagram Caption & Links]:\n" + reel.getCaption().trim();
+            }
+            AiSummaryResult summaryResult = summaryService.summarize(summaryInput);
 
             // Stage: SAVING (idempotent upsert)
             jobService.updateStatus(job.getId(), workerId, JobStatus.SAVING, JobStatus.SAVING);
@@ -197,13 +253,14 @@ public class JobWorker {
 
         } catch (Exception e) {
             log.error("Job {} failed", job.getId(), e);
-            boolean willRetry = job.getAttempts() < job.getMaxAttempts();
-            jobService.markFailed(job.getId(), workerId, JobStatus.FAILED,
+            boolean exhausted = jobService.markFailed(job.getId(), workerId, JobStatus.FAILED,
                     "PROCESSING_ERROR", e.getMessage(), true);
-            if (!willRetry) {
+            if (exhausted) {
                 try {
                     Reel reel = reelRepository.findByIdWithRelations(job.getReel().getId()).orElse(null);
                     if (reel != null) {
+                        reel.setProcessingStatus(JobStatus.FAILED);
+                        reelRepository.save(reel);
                         InstagramAccount account = reel.getInstagramAccount();
                         String accountId = account != null ? account.getInstagramAccountId()
                                 : appProperties.getInstagram().getAccountId();

@@ -243,7 +243,40 @@ public class ReelThumbnailService {
         return Optional.empty();
     }
 
+    public Optional<InstagramMediaMetadata> resolveInstagramMediaViaSession(Reel reel) {
+        if (reel == null || !isInstagramReel(reel)) {
+            return Optional.empty();
+        }
+        String workerSessionId = safeWorkerSessionId();
+        if (workerSessionId.isBlank()) {
+            return Optional.empty();
+        }
+        boolean acquired = false;
+        try {
+            acquired = externalFetchSemaphore.tryAcquire(8, TimeUnit.SECONDS);
+            if (!acquired) return Optional.empty();
+            return invokeMediaScript(reel, workerSessionId);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return Optional.empty();
+        } finally {
+            if (acquired) {
+                externalFetchSemaphore.release();
+            }
+        }
+    }
+
+    public String getWorkerSessionId() {
+        return safeWorkerSessionId();
+    }
+
     private Optional<String> resolveViaInstagrapi(Reel reel, String sessionId) {
+        return invokeMediaScript(reel, sessionId)
+                .map(InstagramMediaMetadata::thumbnailUrl)
+                .filter(u -> u != null && u.startsWith("https://"));
+    }
+
+    private Optional<InstagramMediaMetadata> invokeMediaScript(Reel reel, String sessionId) {
         Path scriptPath = Path.of("/app/workers/fetch_thumbnail.py");
         if (!Files.exists(scriptPath)) {
             scriptPath = Path.of("workers/fetch_thumbnail.py");
@@ -272,7 +305,7 @@ public class ReelThumbnailService {
             pb.environment().put("IG_THUMB_SESSIONID", sessionId);
             pb.redirectErrorStream(true);
             Process p = pb.start();
-            boolean ok = p.waitFor(18, TimeUnit.SECONDS);
+            boolean ok = p.waitFor(20, TimeUnit.SECONDS);
             if (!ok) {
                 p.destroyForcibly();
                 return Optional.empty();
@@ -283,13 +316,19 @@ public class ReelThumbnailService {
                 if (idx >= 0) {
                     JsonNode node = objectMapper.readTree(out.substring(idx));
                     String thumbUrl = node.path("thumbnailUrl").asText("");
-                    if (thumbUrl.startsWith("https://")) {
-                        return Optional.of(thumbUrl);
-                    }
+                    String videoUrl = node.path("videoUrl").asText("");
+                    String caption = node.path("caption").asText("");
+                    String creator = node.path("creatorUsername").asText("");
+                    return Optional.of(new InstagramMediaMetadata(
+                            thumbUrl.startsWith("http") ? thumbUrl : null,
+                            videoUrl.startsWith("http") ? videoUrl : null,
+                            !caption.isBlank() ? caption : null,
+                            !creator.isBlank() ? creator : null
+                    ));
                 }
             }
         } catch (Exception e) {
-            log.debug("instagrapi thumbnail lookup failed for reel={}: {}", reel.getId(), e.getMessage());
+            log.debug("instagrapi media lookup failed for reel={}: {}", reel.getId(), e.getMessage());
         }
         return Optional.empty();
     }
@@ -372,4 +411,5 @@ public class ReelThumbnailService {
     }
 
     public record CachedThumb(byte[] bytes, String contentType) {}
+    public record InstagramMediaMetadata(String thumbnailUrl, String videoUrl, String caption, String creatorUsername) {}
 }
