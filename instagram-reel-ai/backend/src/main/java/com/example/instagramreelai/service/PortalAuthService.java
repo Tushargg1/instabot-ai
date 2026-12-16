@@ -182,6 +182,45 @@ public class PortalAuthService {
     }
 
     /**
+     * Generates and sends a 6-digit login OTP directly in reply to an incoming DM
+     * (handles users whose 24-hour Meta messaging window had expired).
+     */
+    @Transactional
+    public Optional<String> handleLoginCommandDm(String senderId, String rawText) {
+        if (rawText == null || rawText.isBlank()) return Optional.empty();
+        String lower = rawText.trim().toLowerCase(Locale.ROOT);
+        boolean isLoginCmd = lower.equals("login") || lower.equals("otp") || lower.equals("code")
+                || lower.equals("portal") || lower.equals("vault") || lower.equals("my reels")
+                || lower.equals("get code") || lower.equals("send code");
+        if (!isLoginCmd) return Optional.empty();
+
+        DmUserAccount userAccount = getOrCreateByIgsid(senderId);
+        String username = userAccount.getInstagramUsername();
+        if (username == null || username.isBlank()) {
+            username = "ig_" + senderId;
+            userAccount.setInstagramUsername(username);
+            userAccountRepository.save(userAccount);
+        }
+
+        String otp = String.format("%06d", RANDOM.nextInt(1_000_000));
+        Instant expiresAt = Instant.now().plus(OTP_TTL_MINUTES, ChronoUnit.MINUTES);
+        challengeRepository.save(DmAuthChallenge.builder()
+                .instagramUsername(username)
+                .igsid(senderId)
+                .otpCode(otp)
+                .expiresAt(expiresAt)
+                .attempts(0)
+                .used(false)
+                .build());
+        lastOtpRequestByUser.put(username, Instant.now());
+
+        return Optional.of("🔐 Your UniReelVerse Login Code: " + otp + "\n\n"
+                + "👤 Username: @" + username + "\n"
+                + "🌐 Open Portal: https://unireelverse.vercel.app\n"
+                + "⏳ Expires in " + OTP_TTL_MINUTES + " minutes.");
+    }
+
+    /**
      * Verifies the DM OTP code and returns a scoped ROLE_IG_USER JWT token.
      */
     @Transactional

@@ -344,8 +344,35 @@ export default function UserPortalPage() {
           </div>
 
           {authError && (
-            <div className="mb-4 p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-sm">
-              {authError}
+            <div className="mb-4 p-3.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-sm space-y-2.5">
+              <p>{authError}</p>
+              {authError.toLowerCase().includes('24 hours') && (
+                <div className="flex flex-wrap gap-2 pt-1">
+                  <a
+                    href="https://ig.me/m/unireelverse.in?text=login"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-gradient-to-r from-pink-600 to-purple-600 text-white text-xs font-semibold hover:opacity-95"
+                  >
+                    <Instagram className="w-3.5 h-3.5" />
+                    Open DM &amp; Send &quot;login&quot;
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (igUsername.trim()) {
+                        sessionStorage.setItem(AUTH_USER_KEY, igUsername.trim().replace(/^@+/, ''))
+                        sessionStorage.setItem(AUTH_STEP_KEY, 'otp')
+                        setAuthError('')
+                        setStep('otp')
+                      }
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-white border border-red-200 text-red-700 text-xs font-semibold hover:bg-red-100"
+                  >
+                    I got my code →
+                  </button>
+                </div>
+              )}
             </div>
           )}
           {authMessage && (

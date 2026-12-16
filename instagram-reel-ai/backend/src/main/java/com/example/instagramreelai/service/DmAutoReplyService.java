@@ -158,6 +158,21 @@ public class DmAutoReplyService {
             portalAuthService.getOrCreateByIgsid(senderId);
         } catch (Exception ignored) {}
 
+        // ── -1. Check for Portal Login / OTP DM command ──
+        try {
+            Optional<String> loginReply = portalAuthService.handleLoginCommandDm(senderId, text);
+            if (loginReply.isPresent()) {
+                boolean sent = instagramClient.sendReply(accountId, senderId, loginReply.get(), accessToken);
+                if (sent) {
+                    portalAuthService.persistOutgoingBotDm(accountId, senderId, loginReply.get());
+                    log.info("Portal login OTP sent via DM command to sender={}", senderId);
+                    return;
+                }
+            }
+        } catch (Exception e) {
+            log.warn("Portal login DM command error for sender={}: {}", senderId, e.getMessage());
+        }
+
         // ── 0. Check for Email Lead Capture ──
         try {
             Optional<String> leadReply = leadCaptureService.processPotentialEmailLead(senderId, text);
