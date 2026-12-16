@@ -16,6 +16,7 @@ WORKDIR /app
 COPY --from=build /app/target/*.jar app.jar
 COPY workers/cloud_comment_worker.py /app/workers/cloud_comment_worker.py
 COPY workers/mobile_api_harvester.py /app/workers/mobile_api_harvester.py
+COPY workers/fetch_thumbnail.py /app/workers/fetch_thumbnail.py
 RUN mkdir -p /tmp/instagram-reel-ai
 ENV WORKER_CREATORS_FILE=/tmp/action_creators.json
 ENV WORKER_DEVICE_FILE=/tmp/ig_worker_device.json

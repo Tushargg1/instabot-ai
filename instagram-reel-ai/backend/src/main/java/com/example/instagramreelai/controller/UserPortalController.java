@@ -104,7 +104,7 @@ public class UserPortalController {
             Map<String, Object> item = new LinkedHashMap<>();
             item.put("reelId", reel.getId());
             item.put("sourceUrl", reel.getSourceUrl());
-            item.put("thumbnailUrl", "/api/public/thumbnails/" + reel.getId());
+            item.put("thumbnailUrl", "/api/public/thumbnails/" + reel.getId() + "?v=2");
             item.put("platform", reel.getPlatform());
             item.put("creatorUsername", reel.getCreatorUsername());
             item.put("processingStatus", reel.getProcessingStatus());

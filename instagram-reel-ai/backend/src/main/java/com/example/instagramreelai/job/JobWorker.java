@@ -55,6 +55,7 @@ public class JobWorker {
     private final com.example.instagramreelai.service.AutomatedCommentWorkerService automatedCommentWorkerService;
     private final WebhookEventRepository webhookEventRepository;
     private final com.example.instagramreelai.service.ReminderService reminderService;
+    private final com.example.instagramreelai.service.ReelThumbnailService reelThumbnailService;
 
     @Scheduled(fixedDelay = 2000)
     public void pollAndProcess() {
@@ -138,11 +139,20 @@ public class JobWorker {
 
             // Stage: EXTRACTING_AUDIO (skip FFmpeg if audio was directly downloaded)
             String fileName = mediaFile.getFileName().toString().toLowerCase();
+            boolean thumbSavedFromVideo = false;
             if (fileName.endsWith(".mp3") || fileName.endsWith(".m4a") || fileName.endsWith(".wav")) {
                 audioFile = mediaFile;
             } else {
                 jobService.updateStatus(job.getId(), workerId, JobStatus.EXTRACTING_AUDIO, JobStatus.EXTRACTING_AUDIO);
+                var thumbBytes = mediaService.extractThumbnail(mediaFile);
+                if (thumbBytes.isPresent()) {
+                    reelThumbnailService.saveThumbnail(reel.getId(), thumbBytes.get(), "image/jpeg");
+                    thumbSavedFromVideo = true;
+                }
                 audioFile = mediaService.extractAudio(mediaFile);
+            }
+            if (!thumbSavedFromVideo) {
+                reelThumbnailService.prefetchThumbnailAsync(reel);
             }
 
             // Stage: TRANSCRIBING

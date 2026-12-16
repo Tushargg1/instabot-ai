@@ -27,6 +27,8 @@ public class PublicThumbnailController {
                         .cacheControl(CacheControl.maxAge(24, TimeUnit.HOURS).cachePublic())
                         .contentType(MediaType.parseMediaType(thumb.contentType()))
                         .body(thumb.bytes()))
-                .orElseGet(() -> ResponseEntity.notFound().build());
+                .orElseGet(() -> ResponseEntity.status(404)
+                        .cacheControl(CacheControl.noStore())
+                        .build());
     }
 }

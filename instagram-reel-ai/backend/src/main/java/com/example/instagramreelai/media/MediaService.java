@@ -169,6 +169,40 @@ public class MediaService {
     }
 
     /**
+     * Extracts a JPEG preview frame from a downloaded video file via FFmpeg.
+     * Returns empty if extraction fails or the source is audio-only.
+     */
+    public java.util.Optional<byte[]> extractThumbnail(Path videoFile) {
+        Path thumbFile = videoFile.resolveSibling(UUID.randomUUID() + ".jpg");
+        String ffmpegPath = appProperties.getMedia().getFfmpegPath();
+        try {
+            ProcessBuilder pb = new ProcessBuilder(
+                    ffmpegPath, "-y", "-ss", "00:00:00.5",
+                    "-i", videoFile.toString(),
+                    "-vframes", "1",
+                    "-q:v", "4",
+                    "-vf", "scale=480:-2",
+                    thumbFile.toString()
+            );
+            pb.redirectErrorStream(true);
+            Process process = pb.start();
+            boolean done = process.waitFor(15, TimeUnit.SECONDS);
+            if (!done) {
+                process.destroyForcibly();
+                return java.util.Optional.empty();
+            }
+            if (process.exitValue() == 0 && Files.exists(thumbFile) && Files.size(thumbFile) > 500) {
+                return java.util.Optional.of(Files.readAllBytes(thumbFile));
+            }
+        } catch (Exception e) {
+            log.debug("Thumbnail frame extraction skipped: {}", e.getMessage());
+        } finally {
+            try { Files.deleteIfExists(thumbFile); } catch (Exception ignored) {}
+        }
+        return java.util.Optional.empty();
+    }
+
+    /**
      * Validates a MIME type against allowed types.
      */
     public boolean isAllowedMimeType(String mimeType) {
