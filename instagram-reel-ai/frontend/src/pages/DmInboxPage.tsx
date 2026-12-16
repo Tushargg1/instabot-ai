@@ -1,6 +1,7 @@
 import { useState, useMemo, useRef, useEffect } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { apiClient } from '../api/client'
+import { Loader } from '../components/Loader'
 import {
   Inbox,
   RefreshCw,
@@ -325,7 +326,7 @@ export default function DmInboxPage() {
           {/* Conversations List */}
           <div className="flex-1 overflow-y-auto divide-y divide-gray-100">
             {isLoading ? (
-              <div className="p-8 text-center text-xs text-gray-400">Loading conversations…</div>
+              <Loader compact label="Loading conversations..." />
             ) : isError ? (
               <div className="p-8 text-center space-y-2">
                 <p className="text-xs font-semibold text-rose-600">Session expired or connection lost</p>

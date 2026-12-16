@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { apiClient } from '../api/client'
+import { Loader } from '../components/Loader'
 
 export default function JobsPage() {
   const [page] = useState(0)
@@ -21,7 +22,7 @@ export default function JobsPage() {
       <h2 className="text-2xl font-bold text-gray-900 mb-6">Processing Jobs</h2>
 
       {isLoading ? (
-        <div className="text-center py-12 text-gray-500">Loading...</div>
+        <Loader label="Fetching processing jobs..." />
       ) : data?.content?.length ? (
         <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
           <table className="w-full">

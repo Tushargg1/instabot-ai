@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useSearchParams } from 'react-router-dom'
 import { Copy, Check, ExternalLink } from 'lucide-react'
 import { apiClient } from '../api/client'
+import { Loader } from '../components/Loader'
 
 const PUBLIC_PORTAL_URL = 'https://unireelverse.vercel.app'
 
@@ -61,7 +62,7 @@ export default function InstagramPage() {
       <div className="bg-white rounded-xl border border-gray-200 p-6 mb-6">
         <h3 className="text-lg font-semibold text-gray-900 mb-4">Connection Status</h3>
         {isLoading ? (
-          <p className="text-gray-500">Loading...</p>
+          <Loader compact label="Checking Instagram connection..." />
         ) : error ? (
           <p className="text-red-600 text-sm">Could not load Instagram status.</p>
         ) : status?.connected ? (

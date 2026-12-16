@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { apiClient } from '../api/client'
+import { Loader } from '../components/Loader'
 import type { WorkerInstance } from '../types'
 
 export default function WorkersPage() {
@@ -59,7 +60,7 @@ export default function WorkersPage() {
     </div>
   )
 
-  if (loadingActive || loadingStale) return <div className="text-center py-12 text-gray-500">Loading...</div>
+  if (loadingActive || loadingStale) return <Loader label="Checking worker nodes..." />
 
   return (
     <div>

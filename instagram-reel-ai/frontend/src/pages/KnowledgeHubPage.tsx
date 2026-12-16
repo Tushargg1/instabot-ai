@@ -1,6 +1,7 @@
 import { useState, useMemo } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
+import { CardSkeletonGrid } from '../components/Loader'
 import {
   Search,
   Sparkles,
@@ -423,10 +424,7 @@ ${item.summary ? `> ${item.summary}\n` : ''}
 
       {/* Main Content Area */}
       {isLoading ? (
-        <div className="text-center py-16 text-gray-500">
-          <RefreshCw className="animate-spin inline-block mr-2" size={20} />
-          Loading knowledge base...
-        </div>
+        <CardSkeletonGrid count={4} />
       ) : items.length === 0 ? (
         <div className="bg-white rounded-2xl border border-gray-200 p-12 text-center">
           <div className="w-16 h-16 bg-indigo-50 text-indigo-600 rounded-full flex items-center justify-center mx-auto mb-4">

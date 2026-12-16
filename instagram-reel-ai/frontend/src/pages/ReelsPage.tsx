@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import { Search } from 'lucide-react'
 import { apiClient } from '../api/client'
+import { CardSkeletonGrid } from '../components/Loader'
 
 export default function ReelsPage() {
   const [page, setPage] = useState(0)
@@ -42,7 +43,7 @@ export default function ReelsPage() {
       </form>
 
       {isLoading ? (
-        <div className="text-center py-12 text-gray-500">Loading...</div>
+        <CardSkeletonGrid count={4} />
       ) : data?.content?.length ? (
         <>
           <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">

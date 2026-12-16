@@ -16,6 +16,7 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-react'
+import { CardSkeletonGrid, InlineSpinner, Loader } from './components/Loader'
 
 const PORTAL_TOKEN_KEY = 'portal_token'
 const AUTH_STEP_KEY = 'portal_auth_step'
@@ -376,7 +377,7 @@ export default function App() {
                 disabled={authLoading}
                 className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-pink-600 to-purple-600 text-white font-semibold hover:opacity-95 disabled:opacity-50 flex items-center justify-center gap-2 transition"
               >
-                <Send className="w-4 h-4" />
+                {authLoading ? <InlineSpinner className="w-4 h-4" /> : <Send className="w-4 h-4" />}
                 {authLoading ? 'Sending DM Code...' : 'Send Code to My Instagram DM'}
               </button>
             </form>
@@ -404,8 +405,9 @@ export default function App() {
               <button
                 type="submit"
                 disabled={authLoading || otpCode.length < 6}
-                className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-pink-600 to-purple-600 text-white font-semibold hover:opacity-95 disabled:opacity-50 transition"
+                className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-pink-600 to-purple-600 text-white font-semibold hover:opacity-95 disabled:opacity-50 flex items-center justify-center gap-2 transition"
               >
+                {authLoading && <InlineSpinner className="w-4 h-4" />}
                 {authLoading ? 'Verifying...' : 'Verify & Open My Vault'}
               </button>
 
@@ -569,7 +571,12 @@ export default function App() {
 
         {activeTab === 'reels' && (
           <div className="space-y-4">
-            {filteredReels.length === 0 ? (
+            {loadingData && reels.length === 0 ? (
+              <div className="space-y-4">
+                <Loader label="Loading your personal Reel Vault..." sublabel="Fetching your saved summaries, links & reminders" />
+                <CardSkeletonGrid count={4} />
+              </div>
+            ) : filteredReels.length === 0 ? (
               <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center">
                 <p className="text-slate-600 font-medium">No Reels found in your vault yet.</p>
                 <p className="text-sm text-slate-400 mt-1">

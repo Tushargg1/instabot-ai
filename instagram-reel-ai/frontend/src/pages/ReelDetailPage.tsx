@@ -2,6 +2,7 @@ import { useParams, Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { ArrowLeft } from 'lucide-react'
 import { apiClient } from '../api/client'
+import { Loader } from '../components/Loader'
 
 export default function ReelDetailPage() {
   const { id } = useParams<{ id: string }>()
@@ -12,7 +13,7 @@ export default function ReelDetailPage() {
     enabled: !!id,
   })
 
-  if (isLoading) return <div className="text-center py-12 text-gray-500">Loading...</div>
+  if (isLoading) return <Loader label="Loading Reel breakdown..." />
   if (!reel) return <div className="text-center py-12 text-gray-500">Reel not found</div>
 
   return (

@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { useParams } from 'react-router-dom'
 import { apiClient } from '../api/client'
+import { Loader } from '../components/Loader'
 
 export default function PublicSubmitPage() {
   const { token } = useParams<{ token: string }>()
@@ -41,7 +42,7 @@ export default function PublicSubmitPage() {
           <h1 className="text-2xl font-bold text-gray-900 mb-2">📱 Submit a Reel</h1>
           <p className="text-gray-500 text-sm mb-6">Paste an Instagram Reel URL to get an AI summary</p>
 
-          {status === 'loading' && <p className="text-gray-500">Validating link...</p>}
+          {status === 'loading' && <Loader compact label="Validating submission link..." />}
 
           {status === 'invalid' && (
             <div className="bg-red-50 border border-red-200 rounded-lg p-4">

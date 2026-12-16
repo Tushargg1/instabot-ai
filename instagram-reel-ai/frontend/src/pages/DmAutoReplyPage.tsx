@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { apiClient } from '../api/client'
+import { Loader } from '../components/Loader'
 import { Plus, Trash2, Pencil, ToggleLeft, ToggleRight, ChevronDown, ChevronUp, MessageSquare } from 'lucide-react'
 
 type MatchType = 'KEYWORD' | 'REGEX' | 'ALL'
@@ -282,7 +283,7 @@ export default function DmAutoReplyPage() {
 
       {/* Rules list */}
       {isLoading ? (
-        <div className="text-center py-12 text-gray-400">Loading rules…</div>
+        <Loader label="Loading auto-reply rules..." />
       ) : rules.length === 0 ? (
         <div className="text-center py-16 text-gray-400">
           <MessageSquare size={48} className="mx-auto mb-3 opacity-30" />
