@@ -7,9 +7,11 @@ import {
   CheckCircle2,
   Clock,
   ExternalLink,
+  Film,
   Instagram,
   KeyRound,
   LogOut,
+  Play,
   Plus,
   RefreshCw,
   Search,
@@ -45,6 +47,7 @@ interface PortalUser {
 interface PortalReel {
   reelId: string
   sourceUrl: string
+  thumbnailUrl?: string | null
   platform: string
   creatorUsername?: string
   processingStatus: string
@@ -101,6 +104,43 @@ async function portalFetch<T>(path: string, options: RequestInit = {}, token?: s
   }
   if (res.status === 204) return undefined as T
   return res.json() as Promise<T>
+}
+
+function ReelThumbnailPreview({ reel }: { reel: PortalReel }) {
+  const [failed, setFailed] = useState(false)
+  const thumbSrc = reel.thumbnailUrl ? (reel.thumbnailUrl.startsWith('/api') ? reel.thumbnailUrl : `/api/public/thumbnails/${reel.reelId}`) : `/api/public/thumbnails/${reel.reelId}`
+
+  const inner = (
+    <div className="relative w-24 h-36 sm:w-28 sm:h-40 rounded-xl overflow-hidden bg-gradient-to-br from-slate-900 via-indigo-950 to-purple-950 border border-slate-200 shrink-0 group shadow-sm">
+      {!failed ? (
+        <img
+          src={thumbSrc}
+          alt={reel.title}
+          loading="lazy"
+          onError={() => setFailed(true)}
+          className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
+        />
+      ) : (
+        <div className="w-full h-full flex flex-col items-center justify-center text-white/70 p-2 text-center">
+          <Film className="w-6 h-6 mb-1 opacity-80" />
+          <span className="text-[10px] font-medium uppercase tracking-wider">{reel.platform || 'REEL'}</span>
+        </div>
+      )}
+      <div className="absolute inset-0 bg-gradient-to-t from-black/50 via-transparent to-transparent opacity-80 group-hover:opacity-100 transition" />
+      <div className="absolute bottom-2 right-2 w-7 h-7 rounded-full bg-white/90 text-slate-900 flex items-center justify-center shadow">
+        <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
+      </div>
+    </div>
+  )
+
+  if (isSafeHttpUrl(reel.sourceUrl)) {
+    return (
+      <a href={reel.sourceUrl} target="_blank" rel="noopener noreferrer" title="Open Original Reel">
+        {inner}
+      </a>
+    )
+  }
+  return inner
 }
 
 function isSafeHttpUrl(url?: string | null): boolean {
@@ -312,6 +352,28 @@ export default function UserPortalPage() {
     if (!token) return
     await portalFetch(`/portal/reminders/${id}`, { method: 'DELETE' }, token)
     await loadPortalData(token)
+  }
+
+  const handleDeleteReel = async (reelId: string) => {
+    if (!token) return
+    try {
+      await portalFetch(`/portal/reels/${reelId}`, { method: 'DELETE' }, token)
+      setReels(prev => prev.filter(r => r.reelId !== reelId))
+      setRemFeedback('Removed Reel from your vault.')
+    } catch (err: unknown) {
+      setDataError(err instanceof Error ? err.message : 'Failed to delete Reel')
+    }
+  }
+
+  const handleCleanupReels = async (mode: 'stuck' | 'older_than_7d') => {
+    if (!token) return
+    try {
+      const res = await portalFetch<{ deleted: number }>(`/portal/reels/cleanup?mode=${mode}`, { method: 'DELETE' }, token)
+      setRemFeedback(res.deleted > 0 ? `Cleaned up ${res.deleted} old/incomplete Reel(s).` : 'No old or incomplete Reels to clean up.')
+      await loadPortalData(token)
+    } catch (err: unknown) {
+      setDataError(err instanceof Error ? err.message : 'Cleanup failed')
+    }
   }
 
   const filteredReels = useMemo(() => {
@@ -612,6 +674,26 @@ export default function UserPortalPage() {
         {/* TAB 1: MY REELS */}
         {activeTab === 'reels' && (
           <div className="space-y-4">
+            {reels.some(r => r.processingStatus !== 'COMPLETED') && (
+              <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-100 border border-slate-200 rounded-xl px-4 py-2.5 text-xs text-slate-600">
+                <span>Have old or incomplete &quot;Processing Reel...&quot; cards cluttering your vault?</span>
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => handleCleanupReels('stuck')}
+                    className="px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-slate-700 font-semibold hover:bg-red-50 hover:text-red-700 hover:border-red-200 transition flex items-center gap-1"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    Clean Up Incomplete
+                  </button>
+                  <button
+                    onClick={() => handleCleanupReels('older_than_7d')}
+                    className="px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-slate-700 font-semibold hover:bg-red-50 hover:text-red-700 hover:border-red-200 transition"
+                  >
+                    Clear &gt;7 Days Old
+                  </button>
+                </div>
+              </div>
+            )}
             {loadingData && reels.length === 0 ? (
               <div className="space-y-4">
                 <Loader label="Loading your personal Reel Vault..." sublabel="Fetching your saved summaries, links & reminders" />
@@ -629,22 +711,31 @@ export default function UserPortalPage() {
                 {filteredReels.map(reel => (
                   <div key={reel.reelId} className="bg-white rounded-2xl border border-slate-200 p-5 flex flex-col justify-between shadow-sm">
                     <div className="space-y-3">
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <div className="flex items-center gap-2 text-xs text-slate-500 mb-1">
-                            <span className="px-2 py-0.5 rounded-full bg-slate-100 font-medium text-slate-700">
-                              {reel.platform || 'INSTAGRAM'}
-                            </span>
-                            {reel.creatorUsername && <span>@{reel.creatorUsername}</span>}
-                            <span>• {new Date(reel.requestedAt).toLocaleDateString()}</span>
+                      <div className="flex items-start gap-3.5">
+                        <ReelThumbnailPreview reel={reel} />
+                        <div className="min-w-0 flex-1 space-y-1.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
+                              <span className="px-2 py-0.5 rounded-full bg-slate-100 font-medium text-slate-700">
+                                {reel.platform || 'INSTAGRAM'}
+                              </span>
+                              {reel.creatorUsername && <span className="truncate">@{reel.creatorUsername}</span>}
+                              <span>• {new Date(reel.requestedAt).toLocaleDateString()}</span>
+                            </div>
+                            <button
+                              onClick={() => handleDeleteReel(reel.reelId)}
+                              className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 shrink-0 transition"
+                              title="Delete from my vault"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
                           </div>
-                          <h3 className="font-bold text-slate-900 text-base">{reel.title}</h3>
+                          <h3 className="font-bold text-slate-900 text-base leading-snug">{reel.title}</h3>
+                          {reel.summary && (
+                            <p className="text-sm text-slate-600 leading-relaxed line-clamp-4">{reel.summary}</p>
+                          )}
                         </div>
                       </div>
-
-                      {reel.summary && (
-                        <p className="text-sm text-slate-600 leading-relaxed">{reel.summary}</p>
-                      )}
 
                       {reel.keyPoints?.length > 0 && (
                         <div>

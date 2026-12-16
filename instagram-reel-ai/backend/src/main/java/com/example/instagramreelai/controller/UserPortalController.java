@@ -9,9 +9,11 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.*;
 
 /**
@@ -85,6 +87,7 @@ public class UserPortalController {
             Map<String, Object> item = new LinkedHashMap<>();
             item.put("reelId", reel.getId());
             item.put("sourceUrl", reel.getSourceUrl());
+            item.put("thumbnailUrl", "/api/public/thumbnails/" + reel.getId());
             item.put("platform", reel.getPlatform());
             item.put("creatorUsername", reel.getCreatorUsername());
             item.put("processingStatus", reel.getProcessingStatus());
@@ -99,7 +102,10 @@ public class UserPortalController {
                 item.put("tools", parseStringList(summary.getToolsOrProducts()));
                 item.put("topics", parseStringList(summary.getTopics()));
             } else {
-                item.put("title", "Processing Reel...");
+                boolean isOldOrFailed = "FAILED".equalsIgnoreCase(reel.getProcessingStatus())
+                        || "MEDIA_UNAVAILABLE".equalsIgnoreCase(reel.getProcessingStatus())
+                        || req.getCreatedAt().isBefore(Instant.now().minus(15, ChronoUnit.MINUTES));
+                item.put("title", isOldOrFailed ? "Unavailable / Incomplete Reel" : "Processing Reel...");
                 item.put("summary", null);
                 item.put("keyPoints", List.of());
                 item.put("actionItems", List.of());
@@ -127,6 +133,32 @@ public class UserPortalController {
         }
 
         return ResponseEntity.ok(result);
+    }
+
+    @DeleteMapping("/reels/{reelId}")
+    @Transactional
+    public ResponseEntity<?> deleteMyReel(@PathVariable UUID reelId, Authentication auth) {
+        String igsid = requireIgsid(auth);
+        int deleted = reelRequestRepository.deleteByInstagramSenderIdAndReelId(igsid, reelId);
+        if (deleted == 0) {
+            return ResponseEntity.notFound().build();
+        }
+        return ResponseEntity.ok(Map.of("deleted", deleted));
+    }
+
+    @DeleteMapping("/reels/cleanup")
+    @Transactional
+    public ResponseEntity<?> cleanupMyOldReels(
+            @RequestParam(defaultValue = "stuck") String mode,
+            Authentication auth) {
+        String igsid = requireIgsid(auth);
+        int deleted;
+        if ("older_than_7d".equalsIgnoreCase(mode)) {
+            deleted = reelRequestRepository.deleteOldRequestsForUser(igsid, Instant.now().minus(7, ChronoUnit.DAYS));
+        } else {
+            deleted = reelRequestRepository.deleteStuckRequestsForUser(igsid, Instant.now().minus(10, ChronoUnit.MINUTES));
+        }
+        return ResponseEntity.ok(Map.of("deleted", deleted, "mode", mode));
     }
 
     @GetMapping("/reminders")

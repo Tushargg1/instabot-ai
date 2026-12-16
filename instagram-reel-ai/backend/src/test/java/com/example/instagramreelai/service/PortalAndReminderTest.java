@@ -77,4 +77,19 @@ class PortalAndReminderTest {
         assertThrows(IllegalArgumentException.class, () -> ReminderService.sanitizeHttpUrl("javascript:alert(1)"));
         assertThrows(IllegalArgumentException.class, () -> ReminderService.sanitizeHttpUrl("data:text/html,<script>alert(1)</script>"));
     }
+
+    @Test
+    void resolveThumbnailFetchUrlHandlesInstagramAndYouTube() {
+        var igReel = com.example.instagramreelai.entity.Reel.builder()
+                .sourceUrl("https://www.instagram.com/reel/Dgj880Pztgn/")
+                .build();
+        assertEquals("https://www.instagram.com/p/Dgj880Pztgn/media/?size=l",
+                ReelThumbnailService.resolveThumbnailFetchUrl(igReel));
+
+        var ytShort = com.example.instagramreelai.entity.Reel.builder()
+                .sourceUrl("https://youtube.com/shorts/abc123XYZ")
+                .build();
+        assertEquals("https://i.ytimg.com/vi/abc123XYZ/hqdefault.jpg",
+                ReelThumbnailService.resolveThumbnailFetchUrl(ytShort));
+    }
 }
