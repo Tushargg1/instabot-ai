@@ -60,6 +60,24 @@ public class ReelSummary {
     @Column
     private String language;
 
+    @Column(name = "title_en", columnDefinition = "TEXT")
+    private String titleEn;
+
+    @Column(name = "summary_en", columnDefinition = "TEXT")
+    private String summaryEn;
+
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "key_points_en", columnDefinition = "jsonb")
+    private String keyPointsEn;
+
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "action_items_en", columnDefinition = "jsonb")
+    private String actionItemsEn;
+
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "tools_en", columnDefinition = "jsonb")
+    private String toolsEn;
+
     @Column
     private BigDecimal confidence;
 

@@ -3,6 +3,7 @@ package com.example.instagramreelai.controller;
 import com.example.instagramreelai.entity.*;
 import com.example.instagramreelai.repository.*;
 import com.example.instagramreelai.service.PortalAuthService;
+import com.example.instagramreelai.service.ReelTranslationService;
 import com.example.instagramreelai.service.ReminderService;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -27,6 +28,7 @@ public class UserPortalController {
 
     private final PortalAuthService portalAuthService;
     private final ReminderService reminderService;
+    private final ReelTranslationService reelTranslationService;
     private final DmUserAccountRepository userAccountRepository;
     private final ReelRequestRepository reelRequestRepository;
     private final ReelResourceRepository reelResourceRepository;
@@ -114,10 +116,18 @@ public class UserPortalController {
             if (summary != null) {
                 item.put("title", summary.getTitle());
                 item.put("summary", summary.getSummary());
+                item.put("language", summary.getLanguage());
                 item.put("keyPoints", parseStringList(summary.getKeyPoints()));
                 item.put("actionItems", parseStringList(summary.getActionItems()));
                 item.put("tools", parseStringList(summary.getToolsOrProducts()));
                 item.put("topics", parseStringList(summary.getTopics()));
+                if (summary.getTitleEn() != null && !summary.getTitleEn().isBlank()) {
+                    item.put("titleEn", summary.getTitleEn());
+                    item.put("summaryEn", summary.getSummaryEn());
+                    item.put("keyPointsEn", parseStringList(summary.getKeyPointsEn()));
+                    item.put("actionItemsEn", parseStringList(summary.getActionItemsEn()));
+                    item.put("toolsEn", parseStringList(summary.getToolsEn()));
+                }
             } else {
                 boolean isOldOrFailed = "FAILED".equalsIgnoreCase(reel.getProcessingStatus())
                         || "MEDIA_UNAVAILABLE".equalsIgnoreCase(reel.getProcessingStatus())
@@ -161,6 +171,22 @@ public class UserPortalController {
             return ResponseEntity.notFound().build();
         }
         return ResponseEntity.ok(Map.of("deleted", deleted));
+    }
+
+    @PostMapping("/reels/{reelId}/translate-english")
+    public ResponseEntity<?> translateMyReelToEnglish(@PathVariable UUID reelId, Authentication auth) {
+        String igsid = requireIgsid(auth);
+        if (!reelRequestRepository.existsByInstagramSenderIdAndReelId(igsid, reelId)) {
+            return ResponseEntity.notFound().build();
+        }
+        try {
+            var translated = reelTranslationService.translateToEnglish(reelId);
+            return ResponseEntity.ok(translated);
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
+        } catch (IllegalStateException e) {
+            return ResponseEntity.status(422).body(Map.of("error", e.getMessage()));
+        }
     }
 
     @DeleteMapping("/reels/cleanup")

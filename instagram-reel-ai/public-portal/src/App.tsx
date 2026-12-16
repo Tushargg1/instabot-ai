@@ -11,6 +11,7 @@ import {
   Film,
   Instagram,
   KeyRound,
+  Languages,
   Lock,
   LogOut,
   Play,
@@ -59,10 +60,16 @@ interface PortalReel {
   replyStatus: string
   title: string
   summary?: string | null
+  language?: string | null
   keyPoints: string[]
   actionItems: string[]
   tools: string[]
   topics: string[]
+  titleEn?: string | null
+  summaryEn?: string | null
+  keyPointsEn?: string[]
+  actionItemsEn?: string[]
+  toolsEn?: string[]
   resourceUrl?: string | null
   resourceStatus?: string | null
   knowledgeItems: Array<{
@@ -208,6 +215,8 @@ export default function App() {
   const [dataError, setDataError] = useState('')
   const [activeTab, setActiveTabState] = useState<'reels' | 'reminders'>(getTabFromUrl)
   const [searchQuery, setSearchQuery] = useState('')
+  const [englishModeMap, setEnglishModeMap] = useState<Record<string, boolean>>({})
+  const [translatingIds, setTranslatingIds] = useState<Record<string, boolean>>({})
 
   const setActiveTab = (tab: 'reels' | 'reminders') => {
     setActiveTabState(tab)
@@ -381,14 +390,59 @@ export default function App() {
   }
 
   const openReminderForReel = (reel: PortalReel) => {
+    const useEn = Boolean(englishModeMap[reel.reelId] && reel.titleEn)
+    const activeTitle = useEn ? reel.titleEn! : reel.title
+    const activeActions = useEn && reel.actionItemsEn?.length ? reel.actionItemsEn : reel.actionItems
+    const activeSummary = useEn ? (reel.summaryEn || reel.summary) : reel.summary
     setRemReelId(reel.reelId)
-    setRemTitle(reel.title && reel.title !== 'Processing Reel...' ? `Action: ${reel.title}` : 'Follow up on Reel')
-    setRemDesc(reel.actionItems?.[0] || reel.summary || '')
+    setRemTitle(activeTitle && activeTitle !== 'Processing Reel...' ? `Action: ${activeTitle}` : 'Follow up on Reel')
+    setRemDesc(activeActions?.[0] || activeSummary || '')
     setRemUrl(reel.resourceUrl || reel.sourceUrl || '')
     setRemDeadline('')
     setRemRemindAt(toLocalDateTimeInput(new Date(Date.now() + 3600_000 * 3)))
     setShowNewReminder(true)
     setActiveTab('reminders')
+  }
+
+  const handleToggleReelLanguage = async (reel: PortalReel, toEnglish: boolean) => {
+    if (!toEnglish) {
+      setEnglishModeMap(prev => ({ ...prev, [reel.reelId]: false }))
+      return
+    }
+    if (reel.titleEn && reel.summaryEn) {
+      setEnglishModeMap(prev => ({ ...prev, [reel.reelId]: true }))
+      return
+    }
+    setTranslatingIds(prev => ({ ...prev, [reel.reelId]: true }))
+    setDataError('')
+    try {
+      const translated = await portalFetch<{
+        titleEn: string
+        summaryEn: string
+        keyPointsEn: string[]
+        actionItemsEn: string[]
+        toolsEn: string[]
+      }>(`/portal/reels/${reel.reelId}/translate-english`, { method: 'POST' })
+      setReels(prev =>
+        prev.map(r =>
+          r.reelId === reel.reelId
+            ? {
+                ...r,
+                titleEn: translated.titleEn,
+                summaryEn: translated.summaryEn,
+                keyPointsEn: translated.keyPointsEn || [],
+                actionItemsEn: translated.actionItemsEn || [],
+                toolsEn: translated.toolsEn || [],
+              }
+            : r
+        )
+      )
+      setEnglishModeMap(prev => ({ ...prev, [reel.reelId]: true }))
+    } catch (err: unknown) {
+      setDataError(err instanceof Error ? err.message : 'Failed to translate Reel summary')
+    } finally {
+      setTranslatingIds(prev => ({ ...prev, [reel.reelId]: false }))
+    }
   }
 
   const applyQuickTime = (hoursAhead: number) => {
@@ -470,7 +524,9 @@ export default function App() {
     if (!q) return reels
     return reels.filter(r =>
       (r.title || '').toLowerCase().includes(q) ||
+      (r.titleEn || '').toLowerCase().includes(q) ||
       (r.summary || '').toLowerCase().includes(q) ||
+      (r.summaryEn || '').toLowerCase().includes(q) ||
       (r.creatorUsername || '').toLowerCase().includes(q) ||
       (r.topics || []).some(t => t.toLowerCase().includes(q)) ||
       (r.tools || []).some(t => t.toLowerCase().includes(q))
@@ -926,7 +982,15 @@ export default function App() {
               </div>
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {filteredReels.map(reel => (
+                {filteredReels.map(reel => {
+                  const useEnglish = Boolean(englishModeMap[reel.reelId] && reel.titleEn)
+                  const isTranslating = Boolean(translatingIds[reel.reelId])
+                  const displayTitle = useEnglish ? reel.titleEn! : reel.title
+                  const displaySummary = useEnglish ? (reel.summaryEn || reel.summary) : reel.summary
+                  const displayKeyPoints = useEnglish && reel.keyPointsEn?.length ? reel.keyPointsEn : reel.keyPoints
+                  const displayTools = useEnglish && reel.toolsEn?.length ? reel.toolsEn : reel.tools
+                  const hasSummaryText = Boolean(reel.summary && reel.processingStatus === 'COMPLETED')
+                  return (
                   <div key={reel.reelId} className="bg-white rounded-2xl border border-slate-200 p-5 flex flex-col justify-between shadow-sm">
                     <div className="space-y-3">
                       <div className="flex items-start gap-3.5">
@@ -940,28 +1004,66 @@ export default function App() {
                               {reel.creatorUsername && <span className="truncate">@{reel.creatorUsername}</span>}
                               <span>• {new Date(reel.requestedAt).toLocaleDateString()}</span>
                             </div>
-                            <button
-                              onClick={() => handleDeleteReel(reel.reelId)}
-                              className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 shrink-0 transition"
-                              title="Delete from my vault"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
+                            <div className="flex items-center gap-1 shrink-0">
+                              {hasSummaryText && (
+                                <div
+                                  className="inline-flex items-center rounded-lg bg-slate-100 p-0.5 text-[11px] font-medium"
+                                  title="Switch between Original and English"
+                                >
+                                  <button
+                                    type="button"
+                                    disabled={isTranslating}
+                                    onClick={() => handleToggleReelLanguage(reel, false)}
+                                    className={`px-2 py-0.5 rounded-md transition ${
+                                      !useEnglish
+                                        ? 'bg-white text-slate-900 shadow-xs'
+                                        : 'text-slate-500 hover:text-slate-800'
+                                    }`}
+                                  >
+                                    Original
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isTranslating}
+                                    onClick={() => handleToggleReelLanguage(reel, true)}
+                                    className={`px-2 py-0.5 rounded-md transition flex items-center gap-1 ${
+                                      useEnglish
+                                        ? 'bg-indigo-600 text-white shadow-xs'
+                                        : 'text-slate-600 hover:text-slate-900'
+                                    }`}
+                                  >
+                                    {isTranslating ? (
+                                      <InlineSpinner className="w-3 h-3" />
+                                    ) : (
+                                      <Languages className="w-3 h-3" />
+                                    )}
+                                    {isTranslating ? '...' : 'English'}
+                                  </button>
+                                </div>
+                              )}
+                              <button
+                                onClick={() => handleDeleteReel(reel.reelId)}
+                                className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 shrink-0 transition"
+                                title="Delete from my vault"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </div>
                           </div>
-                          <h3 className="font-bold text-slate-900 text-base leading-snug">{reel.title}</h3>
-                          {reel.summary && (
-                            <p className="text-sm text-slate-600 leading-relaxed line-clamp-4">{reel.summary}</p>
+                          <h3 className="font-bold text-slate-900 text-base leading-snug">{displayTitle}</h3>
+                          {displaySummary && (
+                            <p className="text-sm text-slate-600 leading-relaxed line-clamp-4">{displaySummary}</p>
                           )}
                         </div>
                       </div>
 
-                      {reel.keyPoints?.length > 0 && (
+                      {displayKeyPoints?.length > 0 && (
                         <div>
                           <div className="text-xs font-semibold uppercase tracking-wide text-slate-400 mb-1">
                             Key Points
                           </div>
                           <ul className="space-y-1 text-sm text-slate-700">
-                            {reel.keyPoints.slice(0, 4).map((pt, idx) => (
+                            {displayKeyPoints.slice(0, 4).map((pt, idx) => (
                               <li key={idx} className="flex gap-1.5">
                                 <span className="text-indigo-500">•</span>
                                 <span>{pt}</span>
@@ -971,9 +1073,9 @@ export default function App() {
                         </div>
                       )}
 
-                      {reel.tools?.length > 0 && (
+                      {displayTools?.length > 0 && (
                         <div className="flex flex-wrap gap-1.5">
-                          {reel.tools.map((tool, i) => (
+                          {displayTools.map((tool, i) => (
                             <span key={i} className="px-2.5 py-0.5 rounded-lg bg-indigo-50 text-indigo-700 text-xs font-medium">
                               {tool}
                             </span>
@@ -1017,7 +1119,8 @@ export default function App() {
                       </button>
                     </div>
                   </div>
-                ))}
+                  )
+                })}
               </div>
             )}
           </div>

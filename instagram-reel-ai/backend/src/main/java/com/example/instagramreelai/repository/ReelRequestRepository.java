@@ -13,6 +13,7 @@ import java.util.UUID;
 
 public interface ReelRequestRepository extends JpaRepository<ReelRequest, UUID> {
     boolean existsByWebhookEventId(UUID webhookEventId);
+    boolean existsByInstagramSenderIdAndReelId(String instagramSenderId, UUID reelId);
     boolean existsBySourceAndExternalRequestId(String source, String externalRequestId);
     List<ReelRequest> findByReelId(UUID reelId);
     @Query("SELECT rr FROM ReelRequest rr JOIN FETCH rr.reel r LEFT JOIN FETCH r.summary WHERE rr.instagramSenderId = :senderId ORDER BY rr.createdAt DESC")
