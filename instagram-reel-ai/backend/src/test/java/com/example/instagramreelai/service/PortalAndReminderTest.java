@@ -185,4 +185,24 @@ class PortalAndReminderTest {
         service.setOrChangePassword("1533223205231035", "StrongPass123", "NewPass12345");
         assertTrue(jwt.validateToken(service.loginWithPassword("tushrr.x", "NewPass12345").token()));
     }
+
+    @Test
+    void healthControllerVerifiesDatabaseUpAndDegradedStates() {
+        org.springframework.jdbc.core.JdbcTemplate jdbcUp = mock(org.springframework.jdbc.core.JdbcTemplate.class);
+        org.mockito.Mockito.when(jdbcUp.queryForObject("SELECT 1", Integer.class)).thenReturn(1);
+        var controllerUp = new com.example.instagramreelai.controller.HealthController(jdbcUp);
+        var resUp = controllerUp.health();
+        assertEquals(200, resUp.getStatusCode().value());
+        assertEquals("UP", resUp.getBody().get("status"));
+        assertEquals("UP", resUp.getBody().get("database"));
+
+        org.springframework.jdbc.core.JdbcTemplate jdbcDown = mock(org.springframework.jdbc.core.JdbcTemplate.class);
+        org.mockito.Mockito.when(jdbcDown.queryForObject("SELECT 1", Integer.class))
+                .thenThrow(new org.springframework.dao.DataAccessResourceFailureException("DB sleeping"));
+        var controllerDown = new com.example.instagramreelai.controller.HealthController(jdbcDown);
+        var resDown = controllerDown.health();
+        assertEquals(503, resDown.getStatusCode().value());
+        assertEquals("DEGRADED", resDown.getBody().get("status"));
+        assertEquals("DOWN", resDown.getBody().get("database"));
+    }
 }
