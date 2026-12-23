@@ -25,7 +25,7 @@ jobs:
           import urllib.request
 
           TARGETS = [
-              "https://instabot-backend-hxvu.onrender.com/api/health",
+              "https://instabot-backend-arrg.onrender.com/api/health",
               "https://unireelverse.vercel.app/api/health",
           ]
 
