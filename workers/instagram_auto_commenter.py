@@ -882,7 +882,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Instagram Automated Local Comment Worker")
     parser.add_argument("--login", action="store_true", help="Launch browser to log in to Instagram once")
     parser.add_argument("--headed", action="store_true", help="Run browser visibly so you can watch it comment")
-    parser.add_argument("--server", default="https://instabot-backend-hxvu.onrender.com", help="Backend API base URL")
+    parser.add_argument("--server", default="https://instabot-backend-arrg.onrender.com", help="Backend API base URL")
     parser.add_argument("--token", default="admin_token_jwt", help="Admin JWT token")
     parser.add_argument("--interval", type=int, default=15, help="Poll interval in seconds")
     args = parser.parse_args()
@@ -890,19 +890,25 @@ if __name__ == "__main__":
     if args.login:
         login_flow()
     else:
-        # Fetch fresh admin token from WORKER_AUTH_TOKEN or ADMIN_USERNAME/ADMIN_PASSWORD env vars
+        # Fetch fresh admin token from WORKER_AUTH_TOKEN, env vars, or interactive prompt
         token = (os.getenv("WORKER_AUTH_TOKEN") or "").strip() or args.token
         if token == "admin_token_jwt":
             env_user = (os.getenv("ADMIN_USERNAME") or "").strip()
             env_pass = (os.getenv("ADMIN_PASSWORD") or "").strip()
+            if not env_user or not env_pass:
+                import getpass
+                env_user = input("Admin Login ID / Email: ").strip()
+                env_pass = getpass.getpass("Admin Password: ")
             if env_user and env_pass:
                 try:
                     login_data = json.dumps({"username": env_user, "password": env_pass}).encode()
                     req = urllib.request.Request(f"{args.server.rstrip('/')}/api/auth/login", data=login_data, headers={"Content-Type": "application/json"})
-                    with urllib.request.urlopen(req, timeout=10) as res:
+                    with urllib.request.urlopen(req, timeout=15) as res:
                         token = json.loads(res.read().decode())["token"]
+                        log.info("✅ Authenticated with backend: %s", args.server)
                 except Exception as e:
-                    log.warning("Could not auto-login to backend: %s", e)
+                    log.error("Could not login to backend: %s", e)
+                    sys.exit(1)
 
         client = BackendClient(args.server, token)
         run_worker_loop(client, headless=(not args.headed), poll_interval=args.interval)

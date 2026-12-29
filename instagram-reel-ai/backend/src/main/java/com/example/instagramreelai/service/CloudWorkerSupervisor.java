@@ -45,6 +45,14 @@ public class CloudWorkerSupervisor {
 
     @EventListener(ApplicationReadyEvent.class)
     public void onApplicationReady() {
+        boolean cloudEnabled = "true".equalsIgnoreCase(environment.getProperty("CLOUD_WORKER_ENABLED",
+                System.getenv().getOrDefault("CLOUD_WORKER_ENABLED", "false")));
+        if (!cloudEnabled) {
+            String msg = "[CloudWorkerSupervisor] Cloud worker disabled (local laptop mode). Set CLOUD_WORKER_ENABLED=true only with a static residential proxy.";
+            log.info(msg);
+            recentLogs.addLast(msg);
+            return;
+        }
         boolean hasPython = Files.exists(Path.of(VENV_PYTHON));
         boolean hasScript = Files.exists(Path.of(WORKER_SCRIPT));
         if (!hasPython || !hasScript) {

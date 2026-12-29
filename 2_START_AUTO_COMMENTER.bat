@@ -1,13 +1,12 @@
 @echo off
-title Instagram Auto-Commenter Worker
+title Instagram Auto-Commenter Worker (Local Laptop)
 echo ============================================================
 echo   Instagram Auto-Commenter ^& Link Extractor Worker
 echo ============================================================
 echo.
-echo Worker is active and listening for Reels!
-echo Keep this window open. When a Reel task arrives,
-echo it will automatically open the Reel, comment the keyword,
-echo check DMs, click ManyChat buttons, and harvest the link!
+echo Runs LOCALLY on your laptop IP (never from Render cloud IP).
+echo Keep this window open. When a Reel task arrives, it opens
+echo the Reel, comments the keyword, checks DMs, and saves the link!
 echo.
-python workers\instagram_auto_commenter.py --headed
+python workers\instagram_auto_commenter.py --headed --server https://instabot-backend-arrg.onrender.com
 pause
