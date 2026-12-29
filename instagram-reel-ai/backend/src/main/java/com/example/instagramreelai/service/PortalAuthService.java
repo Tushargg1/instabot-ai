@@ -72,6 +72,7 @@ public class PortalAuthService {
         // Scan distinct sender IDs from Reel requests and DM webhook events (skipping already-cached IGSIDs)
         String botAccountId = resolveBotAccountId();
         Set<String> alreadyCachedIgsids = userAccountRepository.findAll().stream()
+                .filter(a -> a.getInstagramUsername() != null && !a.getInstagramUsername().isBlank())
                 .map(DmUserAccount::getIgsid)
                 .collect(Collectors.toSet());
         Set<String> candidateIds = new LinkedHashSet<>();
