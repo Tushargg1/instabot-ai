@@ -104,6 +104,27 @@ class BackendClient:
         except Exception:
             return ""
 
+    def fetch_device_settings(self) -> str:
+        url = f"{self.base_url}/api/workers/device"
+        try:
+            with self._urlopen(url, timeout=10) as res:
+                data = json.loads(res.read().decode())
+                return (data.get("deviceSettings") or "").strip()
+        except Exception:
+            return ""
+
+    def save_device_settings(self, settings_json: str) -> bool:
+        if not settings_json:
+            return False
+        url = f"{self.base_url}/api/workers/device"
+        body = json.dumps({"deviceSettings": settings_json}).encode()
+        try:
+            with self._urlopen(url, data=body, timeout=12) as res:
+                return True
+        except Exception as e:
+            log.debug("Could not persist device settings to DB: %s", e)
+            return False
+
     def report_comment_posted(self, action_id: str, keyword: str) -> bool:
         url = f"{self.base_url}/api/workers/tasks/{action_id}/report-comment"
         body = json.dumps({"workerName": "cloud-mobile-worker", "commentText": keyword}).encode()
@@ -174,8 +195,23 @@ def resolve_session_id(backend: BackendClient) -> str:
     return ""
 
 
-def authenticate_client(sessionid: str) -> tuple[instagrapi.Client, str]:
+def authenticate_client(sessionid: str, backend: BackendClient = None) -> tuple[instagrapi.Client, str]:
     cl = instagrapi.Client()
+    proxy_url = (os.getenv("WORKER_PROXY_URL") or "").strip()
+    if proxy_url:
+        cl.set_proxy(proxy_url)
+
+    # Restore persisted device fingerprint from DB if local /tmp file was wiped by a Render restart
+    if not DEVICE_SETTINGS_FILE.exists() and backend is not None:
+        db_settings = backend.fetch_device_settings()
+        if db_settings:
+            try:
+                DEVICE_SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
+                DEVICE_SETTINGS_FILE.write_text(db_settings, encoding="utf-8")
+                log.info("📱 Restored persisted worker device settings from encrypted DB")
+            except Exception as e:
+                log.debug("Could not write restored device settings: %s", e)
+
     if DEVICE_SETTINGS_FILE.exists():
         try:
             cl.load_settings(DEVICE_SETTINGS_FILE)
@@ -185,6 +221,8 @@ def authenticate_client(sessionid: str) -> tuple[instagrapi.Client, str]:
     try:
         DEVICE_SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
         cl.dump_settings(DEVICE_SETTINGS_FILE)
+        if backend is not None:
+            backend.save_device_settings(DEVICE_SETTINGS_FILE.read_text(encoding="utf-8"))
     except Exception:
         pass
     me = cl.account_info()
@@ -283,7 +321,7 @@ def run_worker(server_url: str, token: str, poll_interval: int = 20, run_once: b
                         return
                     time.sleep(30)
                     continue
-                cl, account_name = authenticate_client(sid)
+                cl, account_name = authenticate_client(sid, backend)
                 current_sid = sid
                 harvester = MobileApiHarvester(sid)
                 harvester.cl = cl

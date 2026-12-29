@@ -53,6 +53,19 @@ public class AutomatedCommentWorkerService {
                         admin.getId(), UserSettingsService.WORKER_IG_SESSIONID, sessionId.trim()));
     }
 
+    public String getWorkerDeviceSettings() {
+        return userRepository.findFirstByRoleOrderByCreatedAtAsc("ADMIN")
+                .flatMap(admin -> userSettingsService.getSetting(admin.getId(), UserSettingsService.WORKER_IG_DEVICE_SETTINGS))
+                .orElse("");
+    }
+
+    public void saveWorkerDeviceSettings(String deviceSettingsJson) {
+        if (deviceSettingsJson == null || deviceSettingsJson.isBlank()) return;
+        userRepository.findFirstByRoleOrderByCreatedAtAsc("ADMIN")
+                .ifPresent(admin -> userSettingsService.saveSetting(
+                        admin.getId(), UserSettingsService.WORKER_IG_DEVICE_SETTINGS, deviceSettingsJson));
+    }
+
     public void updateWorkerHeartbeat(String status, String account) {
         this.lastWorkerHeartbeat = Instant.now();
         this.liveWorkerStatus = (status != null && !status.isBlank()) ? status : "ACTIVE";

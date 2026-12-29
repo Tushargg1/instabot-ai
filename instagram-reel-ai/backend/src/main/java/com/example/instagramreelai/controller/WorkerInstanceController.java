@@ -93,6 +93,29 @@ public class WorkerInstanceController {
     }
 
     /**
+     * Retrieves persisted instagrapi device settings (fingerprint + cookies) from encrypted DB storage.
+     */
+    @GetMapping("/device")
+    public ResponseEntity<Map<String, String>> getWorkerDevice() {
+        String deviceJson = automatedCommentWorkerService.getWorkerDeviceSettings();
+        return ResponseEntity.ok(Map.of("deviceSettings", deviceJson != null ? deviceJson : ""));
+    }
+
+    /**
+     * Persists instagrapi device settings (fingerprint + cookies) in encrypted DB storage
+     * so Render restarts reuse the exact same virtual phone and avoid forced Instagram logouts.
+     */
+    @PostMapping("/device")
+    public ResponseEntity<Map<String, String>> saveWorkerDevice(@RequestBody Map<String, String> body) {
+        String deviceJson = body != null ? body.get("deviceSettings") : null;
+        if (deviceJson == null || deviceJson.isBlank()) {
+            return ResponseEntity.badRequest().body(Map.of("error", "deviceSettings is required"));
+        }
+        automatedCommentWorkerService.saveWorkerDeviceSettings(deviceJson);
+        return ResponseEntity.ok(Map.of("status", "DEVICE_SAVED"));
+    }
+
+    /**
      * Returns recent stdout/stderr logs and alive state for the embedded cloud worker.
      */
     @GetMapping("/logs")

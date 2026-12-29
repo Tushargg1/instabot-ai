@@ -37,6 +37,7 @@ public class WebhookService {
     private final InstagramClient instagramClient;
     private final com.example.instagramreelai.job.JobWorker jobWorker;
     private final CreatorLinkHarvesterService creatorLinkHarvesterService;
+    private final InstagramOAuthService instagramOAuthService;
 
     /**
      * Performs only durable, idempotent intake. Expensive media and AI work stays queued.
@@ -190,7 +191,7 @@ public class WebhookService {
         Thread t = new Thread(() -> {
             try {
                 if (isReel) {
-                    String token = appProperties.getInstagram().getAccessToken();
+                    String token = instagramOAuthService.resolveAccessToken(finalAccount);
                     if (token != null && !token.isBlank()) {
                         String botMsg;
                         if (finalMediaUrl == null || finalMediaUrl.isBlank()) {

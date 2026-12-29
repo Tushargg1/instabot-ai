@@ -9,6 +9,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.util.UriComponentsBuilder;
@@ -89,6 +90,66 @@ public class InstagramOAuthService {
             account.setTokenExpiresAt(null);
         }
         accountRepository.saveAll(accounts);
+    }
+
+    /**
+     * Resolves the Instagram access token preferring the encrypted DB token (which auto-refreshes)
+     * and falling back to the configured env var.
+     */
+    public String resolveAccessToken(InstagramAccount account) {
+        if (account != null && hasText(account.getAccessTokenEncrypted())) {
+            try {
+                String decrypted = encryptionService.decrypt(account.getAccessTokenEncrypted());
+                if (hasText(decrypted)) return decrypted;
+            } catch (Exception e) {
+                log.warn("Failed to decrypt DB Instagram token for account {}: {}",
+                        account.getInstagramAccountId(), e.getMessage());
+            }
+        }
+        return appProperties.getInstagram().getAccessToken();
+    }
+
+    /**
+     * Daily auto-refresh job for long-lived Instagram access tokens.
+     * Extends tokens expiring within 15 days (or with unknown expiry) by another 60 days
+     * so users never need to manually re-paste tokens unless the IG password changes.
+     */
+    @Scheduled(cron = "0 0 3 * * *")
+    public void refreshExpiringTokens() {
+        List<InstagramAccount> activeAccounts = accountRepository.findByActiveTrue();
+        Instant refreshThreshold = Instant.now().plus(java.time.Duration.ofDays(15));
+        for (InstagramAccount account : activeAccounts) {
+            try {
+                if (account.getTokenExpiresAt() != null && account.getTokenExpiresAt().isAfter(refreshThreshold)) {
+                    continue;
+                }
+                String currentToken = resolveAccessToken(account);
+                if (!hasText(currentToken)) continue;
+
+                LongLivedToken refreshed = refreshLongLivedToken(currentToken);
+                account.setAccessTokenEncrypted(encryptionService.encrypt(refreshed.accessToken()));
+                account.setTokenExpiresAt(refreshed.expiresAt());
+                account.setConnectionStatus("MAIN_CONNECTED");
+                accountRepository.save(account);
+                log.info("Auto-refreshed Instagram long-lived token for @{} (new expiry: {})",
+                        account.getUsername(), refreshed.expiresAt());
+            } catch (Exception e) {
+                log.warn("Auto-refresh skipped for Instagram account @{}: {}",
+                        account.getUsername(), e.getMessage());
+            }
+        }
+    }
+
+    public LongLivedToken refreshLongLivedToken(String currentToken) {
+        AppProperties.Instagram config = appProperties.getInstagram();
+        String url = UriComponentsBuilder.fromUriString(config.getGraphApiBase() + "/refresh_access_token")
+                .queryParam("grant_type", "ig_refresh_token")
+                .queryParam("access_token", currentToken)
+                .build().encode().toUriString();
+        JsonNode json = send(HttpRequest.newBuilder(URI.create(url)).GET().build(),
+                "long-lived token refresh");
+        long expiresIn = json.path("expires_in").asLong(5184000L);
+        return new LongLivedToken(requiredText(json, "access_token"), Instant.now().plusSeconds(expiresIn));
     }
 
     private ShortLivedToken exchangeCode(String code) {
