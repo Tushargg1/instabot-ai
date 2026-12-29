@@ -26,7 +26,7 @@ public class DashboardController {
 
     @GetMapping("/metrics")
     public ResponseEntity<Map<String, Object>> metrics(Authentication auth) {
-        UUID userId = userRepository.findByUsername(auth.getName())
+        UUID userId = userRepository.findByUsernameIgnoreCase(auth.getName())
                 .map(AppUser::getId).orElseThrow();
 
         long totalReels = reelRepository.countByUserId(userId);

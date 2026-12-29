@@ -125,6 +125,8 @@ public class InstagramOAuthService {
                 }
                 String currentToken = resolveAccessToken(account);
                 if (!hasText(currentToken)) continue;
+                // Unified Login System-User tokens (EAA...) never expire and do not use ig_refresh_token.
+                if (currentToken.startsWith("EAA")) continue;
 
                 LongLivedToken refreshed = refreshLongLivedToken(currentToken);
                 account.setAccessTokenEncrypted(encryptionService.encrypt(refreshed.accessToken()));
