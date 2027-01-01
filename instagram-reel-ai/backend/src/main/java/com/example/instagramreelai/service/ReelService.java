@@ -100,8 +100,22 @@ public class ReelService {
                     .peopleOrCompanies(parseJsonList(summary.getPeopleOrCompanies()))
                     .claimsToVerify(parseJsonList(summary.getClaimsToVerify()))
                     .language(summary.getLanguage())
-                    .confidence(summary.getConfidence() != null ? summary.getConfidence().doubleValue() : null);
+                    .confidence(summary.getConfidence() != null ? summary.getConfidence().doubleValue() : null)
+                    .titleEn(summary.getTitleEn())
+                    .summaryEn(summary.getSummaryEn())
+                    .keyPointsEn(parseJsonList(summary.getKeyPointsEn()))
+                    .actionItemsEn(parseJsonList(summary.getActionItemsEn()))
+                    .toolsEn(parseJsonList(summary.getToolsEn()));
         }
+
+        boolean hasTranscript = transcript != null
+                && transcript.getTranscript() != null
+                && !transcript.getTranscript().isBlank();
+        boolean hasCaption = reel.getCaption() != null && !reel.getCaption().isBlank();
+        String extractionSource = hasTranscript ? "AUDIO_TRANSCRIPT"
+                : (hasCaption ? "CAPTION_FALLBACK" : "NONE");
+        builder.hasTranscript(hasTranscript)
+                .extractionSource(extractionSource);
 
         if (transcript != null) {
             builder.transcript(transcript.getTranscript())

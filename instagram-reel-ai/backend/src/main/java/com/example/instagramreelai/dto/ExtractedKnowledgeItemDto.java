@@ -29,5 +29,10 @@ public class ExtractedKnowledgeItemDto {
     private String requesterAvatarUrl;
     private String sourceReelUrl;
     private String sourceReelTitle;
+    private String linkStatus;
+    private Integer linkHttpCode;
+    private Instant lastVerifiedAt;
+    private String collectionTag;
+    private String conflictNote;
     private Instant createdAt;
 }

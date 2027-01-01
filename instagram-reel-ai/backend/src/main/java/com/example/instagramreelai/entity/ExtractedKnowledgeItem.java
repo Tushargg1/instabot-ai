@@ -67,6 +67,23 @@ public class ExtractedKnowledgeItem {
     @Column(name = "source_reel_title", length = 255)
     private String sourceReelTitle;
 
+    @Builder.Default
+    @Column(name = "link_status", nullable = false, length = 20)
+    private String linkStatus = "UNKNOWN";
+
+    @Column(name = "link_http_code")
+    private Integer linkHttpCode;
+
+    @Column(name = "last_verified_at")
+    private Instant lastVerifiedAt;
+
+    @Builder.Default
+    @Column(name = "collection_tag", nullable = false, length = 60)
+    private String collectionTag = "GENERAL";
+
+    @Column(name = "conflict_note", columnDefinition = "TEXT")
+    private String conflictNote;
+
     @CreationTimestamp
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;

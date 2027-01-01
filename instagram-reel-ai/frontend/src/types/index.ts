@@ -28,8 +28,15 @@ export interface ReelDetail {
   claimsToVerify: string[]
   language: string | null
   confidence: number | null
+  titleEn?: string | null
+  summaryEn?: string | null
+  keyPointsEn?: string[]
+  actionItemsEn?: string[]
+  toolsEn?: string[]
   transcript: string | null
   durationSeconds: number | null
+  hasTranscript?: boolean
+  extractionSource?: 'AUDIO_TRANSCRIPT' | 'CAPTION_FALLBACK' | 'NONE' | string
 }
 
 export interface ProcessingJob {

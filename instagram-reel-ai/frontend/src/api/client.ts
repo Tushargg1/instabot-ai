@@ -141,6 +141,16 @@ class ApiClient {
     return this.request<void>(`/reels/${id}`, { method: 'DELETE' })
   }
 
+  translateReelToEnglish(id: string) {
+    return this.request<{
+      titleEn: string
+      summaryEn: string
+      keyPointsEn: string[]
+      actionItemsEn: string[]
+      toolsEn: string[]
+    }>(`/reels/${id}/translate-english`, { method: 'POST' })
+  }
+
   searchReels(query: string, page = 0, size = 20) {
     const params = new URLSearchParams({ q: query, page: String(page), size: String(size) })
     return this.request<PageResponse<ReelListItem>>(`/reels/search?${params}`)
@@ -328,11 +338,21 @@ class ApiClient {
 
   // Knowledge Hub
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  getKnowledgeItems(query?: string, category?: string, subCategory?: string, page = 0, size = 20): Promise<any> {
+  getKnowledgeItems(
+    query?: string,
+    category?: string,
+    subCategory?: string,
+    page = 0,
+    size = 20,
+    collection?: string,
+    linkStatus?: string,
+  ): Promise<any> {
     const params = new URLSearchParams({ page: String(page), size: String(size) })
     if (query) params.set('query', query)
     if (category) params.set('category', category)
     if (subCategory) params.set('subCategory', subCategory)
+    if (collection) params.set('collection', collection)
+    if (linkStatus) params.set('linkStatus', linkStatus)
     return this.request<any>(`/knowledge?${params}`)
   }
 
@@ -342,8 +362,31 @@ class ApiClient {
   }
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  getKnowledgeStats(): Promise<any> {
+    return this.request<any>('/knowledge/stats')
+  }
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   backfillKnowledge(): Promise<any> {
     return this.request<any>('/knowledge/backfill', { method: 'POST' })
+  }
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  normalizeKnowledge(): Promise<any> {
+    return this.request<any>('/knowledge/normalize', { method: 'POST' })
+  }
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  checkKnowledgeLinks(): Promise<any> {
+    return this.request<any>('/knowledge/check-links', { method: 'POST' })
+  }
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  createKnowledgeReminder(id: string, data: { title?: string; remindAt: string; deadlineAt?: string }): Promise<any> {
+    return this.request<any>(`/knowledge/${id}/reminder`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    })
   }
 
   // Analytics & Audience Intelligence

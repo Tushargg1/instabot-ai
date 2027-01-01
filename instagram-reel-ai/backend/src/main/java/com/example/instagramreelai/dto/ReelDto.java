@@ -31,7 +31,16 @@ public class ReelDto {
     private String language;
     private Double confidence;
 
-    // Transcript
+    // Cached English translation fields
+    private String titleEn;
+    private String summaryEn;
+    private List<String> keyPointsEn;
+    private List<String> actionItemsEn;
+    private List<String> toolsEn;
+
+    // Transcript & source indicator
     private String transcript;
     private Double durationSeconds;
+    private Boolean hasTranscript;
+    private String extractionSource;
 }

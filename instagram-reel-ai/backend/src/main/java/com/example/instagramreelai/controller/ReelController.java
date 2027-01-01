@@ -5,6 +5,7 @@ import com.example.instagramreelai.dto.ReelListDto;
 import com.example.instagramreelai.entity.AppUser;
 import com.example.instagramreelai.repository.AppUserRepository;
 import com.example.instagramreelai.service.ReelService;
+import com.example.instagramreelai.service.ReelTranslationService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -20,6 +21,7 @@ import java.util.UUID;
 public class ReelController {
 
     private final ReelService reelService;
+    private final ReelTranslationService translationService;
     private final AppUserRepository userRepository;
 
     @GetMapping
@@ -48,6 +50,15 @@ public class ReelController {
         return ResponseEntity.noContent().build();
     }
 
+    @PostMapping("/{id}/translate-english")
+    public ResponseEntity<?> translateToEnglish(@PathVariable UUID id, Authentication auth) {
+        UUID userId = getUserId(auth);
+        if (reelService.getReelById(id, userId).isEmpty()) {
+            return ResponseEntity.notFound().build();
+        }
+        return ResponseEntity.ok(translationService.translateToEnglish(id));
+    }
+
     @GetMapping("/search")
     public ResponseEntity<Page<ReelListDto>> searchReels(
             @RequestParam String q,
@@ -60,7 +71,7 @@ public class ReelController {
     }
 
     private UUID getUserId(Authentication auth) {
-        return userRepository.findByUsername(auth.getName())
+        return userRepository.findByUsernameIgnoreCase(auth.getName())
                 .map(AppUser::getId)
                 .orElseThrow(() -> new IllegalStateException("User not found"));
     }

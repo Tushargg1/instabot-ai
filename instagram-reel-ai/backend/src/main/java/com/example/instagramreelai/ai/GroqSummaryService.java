@@ -43,17 +43,18 @@ public class GroqSummaryService implements SummaryService {
 
             Rules:
             - Be concise, direct, and factual. Avoid filler like "In this reel the speaker discusses...".
-            - Extract exact numbers, metrics, statistics, tools, websites, salaries, requirements, steps, and key data.
+            - Always write brand, product, AI model, and company names in standard English spelling (e.g. "Gemini", "ChatGPT", "Claude", "Seedance 2.5", never Hindi/Devanagari transliterations).
+            - Extract exact numbers, pricing ("Free", "$20/mo", "₹1,500"), work hours ("2 PM-10 PM"), deadlines ("Apply by ..."), deals ("15L deal"), websites, salaries, requirements, and steps.
             - Keep the summary punchy (2 sentences max).
             - List 3 to 5 clear, bulleted key points highlighting core value and specific facts.
-            - In "extractedItems", extract 1 or more distinct entries for each tool, job role, github repo, skill, technique, website, or project mentioned in the reel.
-              * "category": Choose an intuitive high-level group (e.g., "Tools", "Jobs", "GitHub Repositories", "Skills & Guides", "Projects & Ideas", "AI Models", "Automation", "Finance & Business").
-              * "subCategory": Differentiate into specific sub-parts (e.g. for Tools: "Video Clipping", "Voice AI", "Developer Tools", "SEO"; for Jobs: "Remote Engineering", "Prompt Engineering"; for Skills: "Web Development", "Content Creation").
-              * "title": Specific name of the item (e.g., "OpusClip", "ElevenLabs", "Staff Prompt Engineer", "Significant-Gravitas/AutoGPT").
+            - In "extractedItems", extract 1 or more distinct entries for each tool, job role, github repo, prompt/workflow, skill, design pattern, AI model, company, or resource mentioned in the reel.
+              * "category": MUST be one of EXACTLY these 9 values: "Tools", "Jobs & Careers", "GitHub Repos", "Prompts & Workflows", "Guides & Skills", "Design & UX", "AI Models", "Companies", "Resources".
+              * "subCategory": Granular sub-group (e.g. for Tools: "Video Generation", "Video Clipping", "Voice AI", "Developer Tools", "SEO"; for Jobs & Careers: "Remote Engineering", "Prompt Engineering"; for Guides & Skills: "Web Development", "Content Creation").
+              * "title": Canonical English name of the item (e.g., "OpusClip", "ElevenLabs", "Gemini", "Staff Prompt Engineer", "Significant-Gravitas/AutoGPT").
               * "summary": 1-2 sentence description of what it does, what is offered, or what is taught.
-              * "keyData": Key facts, pricing, free quota, salary, requirements, github stars, or links.
-              * "url": Web link if mentioned or known (e.g., "https://opus.pro", "https://github.com/..."), or null.
-              * "tags": List of 2-4 keywords (e.g. ["video", "clipping", "ai"]).
+              * "keyData": Key facts, exact pricing/free tier, quota, salary, deadline, hours, requirements, or usable copy-paste prompt.
+              * "url": Official web link if mentioned or reliably known (e.g., "https://opus.pro", "https://github.com/..."), or null. Never invent unverified URLs.
+              * "tags": List of 2-4 lowercase keywords (e.g. ["video", "clipping", "ai"]).
 
             Return ONLY valid JSON matching this exact schema:
             {
